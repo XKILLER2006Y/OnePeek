@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Test and Verify APK
+    name: Test and Verify APKs
     runs-on: ubuntu-24.04
 
     steps:
@@ -82,11 +82,17 @@ jobs:
             echo "ONEPEEK_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
 
-      - name: Run formatting, unit tests, and APK build
+      - name: Run formatting, unit tests, and APK builds
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew spotlessCheck :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
+          ./gradlew spotlessCheck \
+            :app:testUniversalDebugUnitTest \
+            :app:testApi102DebugUnitTest \
+            :app:assembleUniversalDebug \
+            :app:assembleUniversalRelease \
+            :app:assembleApi102Debug \
+            :app:assembleApi102Release \
             --parallel \
             --build-cache \
             --max-workers="$(nproc)"
@@ -94,25 +100,45 @@ jobs:
       - name: Verify APK signatures and Xposed metadata
         run: |
           set -euo pipefail
-          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$RELEASE_APK"
-          test -f "$DEBUG_APK"
+          UNI_RELEASE="app/build/outputs/apk/universal/release/app-universal-release.apk"
+          UNI_DEBUG="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
+          API102_RELEASE="app/build/outputs/apk/api102/release/app-api102-release.apk"
+          API102_DEBUG="app/build/outputs/apk/api102/debug/app-api102-debug.apk"
 
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
+          for apk in "$UNI_RELEASE" "$UNI_DEBUG" "$API102_RELEASE" "$API102_DEBUG"; do
+            test -f "$apk"
+          done
+
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
           test -x "$APKSIGNER"
+          test -x "$AAPT2"
 
-          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
-          "$APKSIGNER" verify --verbose "$DEBUG_APK"
+          "$APKSIGNER" verify --verbose --print-certs "$UNI_RELEASE"
+          "$APKSIGNER" verify --verbose "$UNI_DEBUG"
+          "$APKSIGNER" verify --verbose --print-certs "$API102_RELEASE"
+          "$APKSIGNER" verify --verbose "$API102_DEBUG"
 
-          unzip -l "$RELEASE_APK" | grep -q "META-INF/xposed/java_init.list"
-          unzip -l "$RELEASE_APK" | grep -q "META-INF/xposed/module.prop"
-          unzip -l "$RELEASE_APK" | grep -q "META-INF/xposed/scope.list"
+          # Verify universal flavor carries legacy Xposed metadata and no conflicting modern entry.
+          unzip -l "$UNI_RELEASE" | grep -q "assets/xposed_init"
+          ! unzip -l "$UNI_RELEASE" | grep -q "META-INF/xposed/java_init.list"
+          "$AAPT2" dump xmltree "$UNI_RELEASE" --file AndroidManifest.xml | grep -q "xposedmodule"
+          "$AAPT2" dump xmltree "$UNI_RELEASE" --file AndroidManifest.xml | grep -q "xposedminversion"
+          "$AAPT2" dump xmltree "$UNI_RELEASE" --file AndroidManifest.xml | grep -q "xposedscope"
+
+          # Verify api102 flavor carries libxposed API 102 metadata and no legacy entry.
+          unzip -l "$API102_RELEASE" | grep -q "META-INF/xposed/java_init.list"
+          unzip -l "$API102_RELEASE" | grep -q "META-INF/xposed/module.prop"
+          unzip -l "$API102_RELEASE" | grep -q "META-INF/xposed/scope.list"
+          ! unzip -l "$API102_RELEASE" | grep -q "assets/xposed_init"
 
           SHORT_SHA="$(git rev-parse --short HEAD)"
           mkdir -p dist
-          cp "$RELEASE_APK" "dist/OnePeek-${SHORT_SHA}-release.apk"
-          cp "$DEBUG_APK" "dist/OnePeek-${SHORT_SHA}-debug.apk"
+          cp "$UNI_RELEASE" "dist/OnePeek-${SHORT_SHA}-universal-release.apk"
+          cp "$UNI_DEBUG" "dist/OnePeek-${SHORT_SHA}-universal-debug.apk"
+          cp "$API102_RELEASE" "dist/OnePeek-${SHORT_SHA}-api102-release.apk"
+          cp "$API102_DEBUG" "dist/OnePeek-${SHORT_SHA}-api102-debug.apk"
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 

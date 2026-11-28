@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0-beta.1)"
+        description: "Release tag (e.g. v0.7.0-beta.1)"
         required: true
         type: string
 
@@ -106,7 +106,13 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew spotlessCheck :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
+          ./gradlew spotlessCheck \
+            :app:testUniversalDebugUnitTest \
+            :app:testApi102DebugUnitTest \
+            :app:assembleUniversalDebug \
+            :app:assembleUniversalRelease \
+            :app:assembleApi102Debug \
+            :app:assembleApi102Release \
             --parallel \
             --build-cache \
             --max-workers="$(nproc)"
@@ -118,31 +124,51 @@ jobs:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
-          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$RELEASE_APK"
-          test -f "$DEBUG_APK"
+          UNI_RELEASE="app/build/outputs/apk/universal/release/app-universal-release.apk"
+          UNI_DEBUG="app/build/outputs/apk/universal/debug/app-universal-debug.apk"
+          API102_RELEASE="app/build/outputs/apk/api102/release/app-api102-release.apk"
+          API102_DEBUG="app/build/outputs/apk/api102/debug/app-api102-debug.apk"
 
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
+          for apk in "$UNI_RELEASE" "$UNI_DEBUG" "$API102_RELEASE" "$API102_DEBUG"; do
+            test -f "$apk"
+          done
+
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
           test -x "$APKSIGNER"
+          test -x "$AAPT2"
 
-          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
-          "$APKSIGNER" verify --verbose "$DEBUG_APK"
+          "$APKSIGNER" verify --verbose --print-certs "$UNI_RELEASE"
+          "$APKSIGNER" verify --verbose "$UNI_DEBUG"
+          "$APKSIGNER" verify --verbose --print-certs "$API102_RELEASE"
+          "$APKSIGNER" verify --verbose "$API102_DEBUG"
 
-          unzip -l "$RELEASE_APK" | grep -q "META-INF/xposed/java_init.list"
-          unzip -l "$RELEASE_APK" | grep -q "META-INF/xposed/module.prop"
-          unzip -l "$RELEASE_APK" | grep -q "META-INF/xposed/scope.list"
+          unzip -l "$UNI_RELEASE" | grep -q "assets/xposed_init"
+          ! unzip -l "$UNI_RELEASE" | grep -q "META-INF/xposed/java_init.list"
+          "$AAPT2" dump xmltree "$UNI_RELEASE" --file AndroidManifest.xml | grep -q "xposedmodule"
 
-          RELEASE_NAME="OnePeek-${TAG}-release.apk"
-          DEBUG_NAME="OnePeek-${TAG}-debug.apk"
+          unzip -l "$API102_RELEASE" | grep -q "META-INF/xposed/java_init.list"
+          unzip -l "$API102_RELEASE" | grep -q "META-INF/xposed/module.prop"
+          unzip -l "$API102_RELEASE" | grep -q "META-INF/xposed/scope.list"
+          ! unzip -l "$API102_RELEASE" | grep -q "assets/xposed_init"
+
+          UNI_REL_NAME="OnePeek-${TAG}-universal-release.apk"
+          UNI_DBG_NAME="OnePeek-${TAG}-universal-debug.apk"
+          API102_REL_NAME="OnePeek-${TAG}-api102-release.apk"
+          API102_DBG_NAME="OnePeek-${TAG}-api102-debug.apk"
 
           mkdir -p dist
-          cp "$RELEASE_APK" "dist/${RELEASE_NAME}"
-          cp "$DEBUG_APK" "dist/${DEBUG_NAME}"
-          (cd dist && sha256sum "${RELEASE_NAME}" "${DEBUG_NAME}" > SHA256SUMS.txt)
+          cp "$UNI_RELEASE" "dist/${UNI_REL_NAME}"
+          cp "$UNI_DEBUG" "dist/${UNI_DBG_NAME}"
+          cp "$API102_RELEASE" "dist/${API102_REL_NAME}"
+          cp "$API102_DEBUG" "dist/${API102_DBG_NAME}"
+          (cd dist && sha256sum "${UNI_REL_NAME}" "${UNI_DBG_NAME}" "${API102_REL_NAME}" "${API102_DBG_NAME}" > SHA256SUMS.txt)
 
-          RELEASE_SHA256="$(sha256sum "dist/${RELEASE_NAME}" | awk '{print $1}')"
-          DEBUG_SHA256="$(sha256sum "dist/${DEBUG_NAME}" | awk '{print $1}')"
+          UNI_REL_SHA="$(sha256sum "dist/${UNI_REL_NAME}" | awk '{print $1}')"
+          UNI_DBG_SHA="$(sha256sum "dist/${UNI_DBG_NAME}" | awk '{print $1}')"
+          API102_REL_SHA="$(sha256sum "dist/${API102_REL_NAME}" | awk '{print $1}')"
+          API102_DBG_SHA="$(sha256sum "dist/${API102_DBG_NAME}" | awk '{print $1}')"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           VERSION_CODE="$(git rev-list --count HEAD)"
 
@@ -158,26 +184,34 @@ jobs:
             if [ -n "${CHANGELOG_SECTION}" ]; then
               printf '%s\n\n' "${CHANGELOG_SECTION}"
             fi
+            echo "### Which APK to Install"
+            echo ""
+            echo "- **\`${UNI_REL_NAME}\` (Recommended for most devices):** Classic Xposed API 82/93 build. Works on LSPosed 1.9.2 / 1.9.3, JingMatrix LSPosed (API 93/100), JingMatrix Vector (API 102 via built-in legacy bridge), ReLSPosed, and LSPatch (non-root)."
+            echo "- **\`${API102_REL_NAME}\`:** Native \`libxposed\` API 102 build with \`staticScope=true\`. Use only on JingMatrix Vector or another native API 102 framework."
+            echo ""
             echo "### Build Metadata"
             echo ""
             echo "- Version: \`${VERSION}\` (versionCode \`${VERSION_CODE}\`)"
             echo "- Commit: \`${SHORT_SHA}\`"
             echo "- Target package: \`com.google.android.apps.subscriptions.red\`"
-            echo "- Framework: libxposed API \`102\`"
             echo ""
             echo "### Assets and SHA-256 Checksums"
             echo ""
             echo "| File | SHA-256 |"
             echo "| :--- | :--- |"
-            echo "| \`${RELEASE_NAME}\` | \`${RELEASE_SHA256}\` |"
-            echo "| \`${DEBUG_NAME}\` | \`${DEBUG_SHA256}\` |"
+            echo "| \`${UNI_REL_NAME}\` | \`${UNI_REL_SHA}\` |"
+            echo "| \`${API102_REL_NAME}\` | \`${API102_REL_SHA}\` |"
+            echo "| \`${UNI_DBG_NAME}\` | \`${UNI_DBG_SHA}\` |"
+            echo "| \`${API102_DBG_NAME}\` | \`${API102_DBG_SHA}\` |"
             echo ""
             echo "Checksum manifest attached as \`SHA256SUMS.txt\`."
           } > dist/RELEASE_NOTES.md
 
           {
-            echo "release_name=${RELEASE_NAME}"
-            echo "debug_name=${DEBUG_NAME}"
+            echo "uni_rel_name=${UNI_REL_NAME}"
+            echo "uni_dbg_name=${UNI_DBG_NAME}"
+            echo "api102_rel_name=${API102_REL_NAME}"
+            echo "api102_dbg_name=${API102_DBG_NAME}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload release artifacts
@@ -185,8 +219,10 @@ jobs:
         with:
           name: OnePeek-${{ steps.tag.outputs.tag }}
           path: |
-            dist/${{ steps.package.outputs.release_name }}
-            dist/${{ steps.package.outputs.debug_name }}
+            dist/${{ steps.package.outputs.uni_rel_name }}
+            dist/${{ steps.package.outputs.uni_dbg_name }}
+            dist/${{ steps.package.outputs.api102_rel_name }}
+            dist/${{ steps.package.outputs.api102_dbg_name }}
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -200,8 +236,10 @@ jobs:
           body_path: dist/RELEASE_NOTES.md
           fail_on_unmatched_files: true
           files: |
-            dist/${{ steps.package.outputs.release_name }}
-            dist/${{ steps.package.outputs.debug_name }}
+            dist/${{ steps.package.outputs.uni_rel_name }}
+            dist/${{ steps.package.outputs.uni_dbg_name }}
+            dist/${{ steps.package.outputs.api102_rel_name }}
+            dist/${{ steps.package.outputs.api102_dbg_name }}
             dist/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

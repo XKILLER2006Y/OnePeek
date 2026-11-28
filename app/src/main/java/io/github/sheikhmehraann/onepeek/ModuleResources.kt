@@ -1,41 +1,231 @@
 package io.github.sheikhmehraann.onepeek
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.content.res.Resources
+import android.util.DisplayMetrics
+import android.util.Log
+import java.util.Locale
 
 internal object ModuleResources {
+    private const val TAG = "OnePeek"
+
     @Volatile
     private var moduleInfo: ApplicationInfo? = null
+
+    @Volatile
+    private var modulePath: String? = null
 
     private var cached: Resources? = null
 
     fun init(applicationInfo: ApplicationInfo) {
         synchronized(this) {
             moduleInfo = applicationInfo
+            modulePath = applicationInfo.publicSourceDir?.takeIf { it.isNotBlank() }
+                ?: applicationInfo.sourceDir?.takeIf { it.isNotBlank() }
+            cached = null
+        }
+    }
+
+    fun initPath(apkPath: String?) {
+        val cleaned = apkPath?.takeIf { it.isNotBlank() } ?: return
+        synchronized(this) {
+            modulePath = cleaned
             cached = null
         }
     }
 
     fun text(context: Context, resId: Int, vararg args: Any): String {
+        val resolved = runCatching {
+            val resources = resolveResources(context) ?: return@runCatching null
+            if (args.isEmpty()) resources.getString(resId) else resources.getString(resId, *args)
+        }.getOrNull()
+        if (resolved != null) return resolved
+        return fallbackText(resId, args)
+    }
+
+    private fun resolveResources(context: Context): Resources? {
         if (context.packageName == BuildConfig.APPLICATION_ID) {
-            return context.getString(resId, *args)
+            return context.resources
         }
         val config = context.resources.configuration
-        val resources = synchronized(this) {
-            val info = checkNotNull(moduleInfo) { "ModuleResources not initialized" }
-            // Passing ApplicationInfo avoids Android 11+ package visibility blocks inside the host app.
+        val metrics = context.resources.displayMetrics
+        return synchronized(this) {
             val current = cached
             if (current != null && current.configuration == config) {
-                current
-            } else {
-                context.packageManager.getResourcesForApplication(info).also {
-                    @Suppress("DEPRECATION")
-                    it.updateConfiguration(config, context.resources.displayMetrics)
-                    cached = it
-                }
+                return@synchronized current
             }
+            val loaded = loadViaPackageManager(context, config, metrics)
+                ?: loadViaAssetPath(modulePath, config, metrics)
+            if (loaded != null) {
+                cached = loaded
+            }
+            loaded
         }
-        return resources.getString(resId, *args)
     }
+
+    private fun loadViaPackageManager(
+        context: Context,
+        config: Configuration,
+        metrics: DisplayMetrics,
+    ): Resources? {
+        val info = moduleInfo ?: return null
+        return runCatching {
+            context.packageManager.getResourcesForApplication(info).also {
+                @Suppress("DEPRECATION")
+                it.updateConfiguration(config, metrics)
+            }
+        }.onFailure {
+            Log.w(TAG, "PackageManager resource load failed; falling back to direct APK path", it)
+        }.getOrNull()
+    }
+
+    @SuppressLint("DiscouragedPrivateApi")
+    private fun loadViaAssetPath(
+        apkPath: String?,
+        config: Configuration,
+        metrics: DisplayMetrics,
+    ): Resources? {
+        if (apkPath.isNullOrBlank()) return null
+        return runCatching {
+            val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
+            val addAssetPath = AssetManager::class.java.getDeclaredMethod("addAssetPath", String::class.java)
+            addAssetPath.isAccessible = true
+            val cookie = addAssetPath.invoke(assets, apkPath) as? Int ?: 0
+            if (cookie == 0) return@runCatching null
+            @Suppress("DEPRECATION")
+            Resources(assets, metrics, config)
+        }.onFailure {
+            Log.w(TAG, "Direct AssetManager resource load failed; using built-in English strings", it)
+        }.getOrNull()
+    }
+
+    private fun fallbackText(resId: Int, args: Array<out Any>): String {
+        val template = fallbackStrings[resId] ?: return "OnePeek"
+        return if (args.isEmpty()) {
+            template
+        } else {
+            runCatching { String.format(Locale.US, template, *args) }.getOrDefault(template)
+        }
+    }
+
+    private val fallbackStrings: Map<Int, String> = mapOf(
+        R.string.app_name to "OnePeek",
+        R.string.xposed_description to "Inspect Google Play subscription offers inside Google One",
+        R.string.button_inspect to "Offers",
+        R.string.button_inspect_desc to "Inspect Google One Play Billing offers",
+        R.string.menu_title to "OnePeek (%1\$s)",
+        R.string.menu_quick_scan to "Quick Scan: Ultra & Top Trials (%1\$d SKUs)",
+        R.string.menu_ultra_scan to "Ultra Plans & Trials Scan (%1\$d SKUs)",
+        R.string.menu_full_scan to "Full Catalog Scan (%1\$d SKUs)",
+        R.string.menu_custom_sku to "Add Custom SKU",
+        R.string.menu_account to "Account: %1\$s",
+        R.string.menu_subscriptions to "Active Subscriptions",
+        R.string.menu_diagnostics to "Diagnostics & Last Report",
+        R.string.scan_label_quick to "Quick Scan",
+        R.string.scan_label_ultra to "Ultra Scan",
+        R.string.scan_label_full to "Full Scan",
+        R.string.scan_label_custom to "Custom SKU Scan",
+        R.string.progress_title to "Scanning Google One",
+        R.string.progress_connecting to "Connecting to Google Play Billing...\nAccount: %1\$s",
+        R.string.progress_body to "%1\$s\nBatches: %2\$d / %3\$d\nSKUs checked: %4\$d / %5\$d\nOffers found: %6\$d\nAccount: %7\$s",
+        R.string.action_stop to "Stop",
+        R.string.status_scan_stopped to "Scan stopped early",
+        R.string.status_partial_failure to "%1\$d batch(es) failed; showing %2\$d offers",
+        R.string.status_refreshing_offer to "Refreshing offer before opening checkout...",
+        R.string.status_reconnecting to "Reconnecting to Google Play Billing...",
+        R.string.status_querying_subs to "Querying active subscriptions...",
+        R.string.status_purchase_callback to "Play billing callback code: %1\$d",
+        R.string.status_copied to "Copied to clipboard",
+        R.string.status_invalid_sku to "Enter one or more valid SKU IDs",
+        R.string.status_filter_empty to "No matching offers in that category on this account",
+        R.string.status_account_saved to "Billing account set to: %1\$s",
+        R.string.status_account_list_empty to "Google One cannot see any Google accounts on this device.",
+        R.string.error_connect_failed to "Billing connection failed (%1\$d): %2\$s",
+        R.string.error_disconnected to "Play Billing disconnected. Please try again.",
+        R.string.error_query_failed to "Offer query failed (%1\$d): %2\$s",
+        R.string.error_query_timeout to "Play Billing timed out before returning offers. Check your network and Play Store account.",
+        R.string.error_query_exception to "Offer query threw %1\$s",
+        R.string.error_offer_unavailable to "Offer is no longer returned by Google Play on this account.",
+        R.string.error_checkout_failed to "Checkout launch failed (%1\$d): %2\$s",
+        R.string.error_checkout_exception to "Checkout launch threw %1\$s",
+        R.string.error_subs_failed to "Active subscription query failed (%1\$d): %2\$s",
+        R.string.offer_row to "%1\$s | %2\$s | %3\$s",
+        R.string.dialog_offers_title to "Google One Offers",
+        R.string.dialog_ultra_trials_count to "Ultra Free Trials (%1\$d of %2\$d)",
+        R.string.dialog_ultra_all_count to "Ultra Plans & Promos (%1\$d of %2\$d)",
+        R.string.dialog_trials_count to "Free Trials (%1\$d of %2\$d)",
+        R.string.dialog_promos_count to "Trials & Intro Promos (%1\$d of %2\$d)",
+        R.string.dialog_all_count to "All Offers (%1\$d | %2\$d trials)",
+        R.string.title_live_suffix to " | +%1\$d live",
+        R.string.dialog_filter_title to "Filter Offers",
+        R.string.filter_ultra_free_trials to "Ultra Free Trials (%1\$d)",
+        R.string.filter_ultra_all to "All Ultra Plans & Promos (%1\$d)",
+        R.string.filter_free_trials to "All Free Trials (%1\$d)",
+        R.string.filter_trials_and_promos to "All Trials & Intro Promos (%1\$d)",
+        R.string.filter_all_offers to "All Returned Offers (%1\$d)",
+        R.string.dialog_offers_empty to "Play Billing returned no offers for the queried Google One SKUs.\n\nActive account: %1\$s\n\nTip: If you have multiple Google accounts, tap Account to select the right one.",
+        R.string.dialog_error_title to "Billing Query Error",
+        R.string.dialog_subs_title to "Active Subscriptions",
+        R.string.dialog_subs_empty to "No active Google One Play Billing subscriptions were returned for %1\$s.",
+        R.string.dialog_diagnostics_title to "OnePeek Diagnostics",
+        R.string.dialog_account_title to "Account for Offers & Checkout",
+        R.string.account_auto_detected to "Auto: follow Google One (%1\$s)",
+        R.string.account_auto_pending to "Auto: follow Google One (not detected yet)",
+        R.string.account_auto_short to "Auto (%1\$s)",
+        R.string.account_auto_pending_short to "Auto (Play default)",
+        R.string.dialog_custom_sku_title to "Add Custom SKU",
+        R.string.dialog_custom_sku_message to "Enter one or more Google One subscription SKUs separated by commas or spaces.",
+        R.string.hint_custom_sku to "g1.play.20tb, g1.play.ai.pro, g1.20tb.v2",
+        R.string.dialog_details_title to "Offer Breakdown",
+        R.string.detail_account to "Account: %1\$s\n",
+        R.string.detail_category to "Category: %1\$s\n",
+        R.string.detail_kind to "Offer type: %1\$s\n",
+        R.string.detail_product to "SKU: %1\$s\n",
+        R.string.detail_title to "Title: %1\$s\n",
+        R.string.detail_offer_id to "Offer ID: %1\$s\n",
+        R.string.detail_base_plan to "Base plan: %1\$s\n",
+        R.string.detail_currency to "Currency: %1\$s\n",
+        R.string.detail_tags to "Tags: %1\$s\n",
+        R.string.detail_installment to "Installments: %1\$d initial, %2\$d subsequent\n",
+        R.string.detail_doc_id to "Doc ID: %1\$s\n",
+        R.string.detail_no_offer_id to "Base plan only",
+        R.string.detail_phases_header to "\nPricing phases:\n",
+        R.string.detail_phases_empty to "No pricing phases reported",
+        R.string.category_ultra_20x to "Google AI Ultra 20x (30 TB)",
+        R.string.category_ultra_5x to "Google AI Ultra 5x (20 TB)",
+        R.string.category_ultra to "Google AI Ultra",
+        R.string.category_ai_pro to "Google AI Pro / Plus",
+        R.string.category_storage to "Core Storage",
+        R.string.category_addon to "Add-On / Bundle",
+        R.string.category_dynamic to "Live / Custom SKU",
+        R.string.kind_free_eft to "Free Trial (EFT)",
+        R.string.kind_free_trial to "Free Trial",
+        R.string.kind_intro_promo to "Intro Promo (-%1\$d%%)",
+        R.string.kind_base_plan to "Base Plan",
+        R.string.price_free to "Free",
+        R.string.phase_cycles to " x %1\$d",
+        R.string.phase_ongoing to " (recurring)",
+        R.string.phase_once to " (one-time)",
+        R.string.phase_line to "%1\$d. %2\$s / %3\$s%4\$s",
+        R.string.detail_disclaimer to "\n\nListing an offer here does not guarantee eligibility. Google Play decides eligibility, currency, and renewal terms on the checkout sheet.",
+        R.string.confirm_title to "Verify account before continuing",
+        R.string.confirm_message to "Account: %1\$s\nSKU: %2\$s\n\n%3\$s\n\nDouble-check the signed-in account, trial or promo price, renewal rate, and first charge date on Google Play before confirming.",
+        R.string.action_ok to "OK",
+        R.string.action_close to "Close",
+        R.string.action_back to "Back",
+        R.string.action_copy to "Copy",
+        R.string.action_copy_report to "Copy Report",
+        R.string.action_checkout to "Open Play Checkout",
+        R.string.action_cancel to "Cancel",
+        R.string.action_continue to "Continue",
+        R.string.action_add_sku to "Add SKU",
+        R.string.action_query to "Query",
+        R.string.action_filter to "Filter",
+        R.string.action_account to "Account",
+        R.string.action_diagnostics to "Diagnostics",
+    )
 }

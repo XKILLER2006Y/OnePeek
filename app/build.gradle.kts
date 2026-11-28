@@ -22,6 +22,19 @@ android {
         buildConfigField("String", "COMMIT_HASH", "\"$gitCommitId\"")
     }
 
+    flavorDimensions += "xposed"
+
+    productFlavors {
+        create("universal") {
+            dimension = "xposed"
+            buildConfigField("String", "XPOSED_FLAVOR", "\"universal-api82\"")
+        }
+        create("api102") {
+            dimension = "xposed"
+            buildConfigField("String", "XPOSED_FLAVOR", "\"libxposed-api102\"")
+        }
+    }
+
     buildFeatures {
         buildConfig = true
     }
@@ -77,7 +90,8 @@ kotlin {
 }
 
 dependencies {
-    compileOnly(libs.libxposed.api)
+    "universalCompileOnly"(libs.xposed.legacy.api)
+    "api102CompileOnly"(libs.libxposed.api)
     // Billing 5.2.1 uses API v17 PRODUCT_DETAILS and ProxyBillingActivity directly without v6/v7 proxy changes.
     implementation(libs.play.billing)
     testImplementation(libs.junit)

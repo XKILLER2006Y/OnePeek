@@ -269,6 +269,37 @@ internal object SkuCatalog {
         "g1.2tb.play_pass",
     )
 
+    val quickDefaultSkus: List<String> = listOf(
+        "g1.play.20tb",
+        "g1.play.ai.pro",
+        "g1.ai.pro",
+        "g1.20tb.v2",
+        "g1.30tb.v2",
+        "g1.30tb",
+        "g1.20tb",
+        "g1.ai.ultra",
+        "g1.play.ai.ultra",
+        "g1.2tb.ai.subs_variant",
+        "g1.play.2tb.ai",
+        "g1.play.2tb.ai.student",
+        "g1.2tb.ai.18months_eft",
+        "g1.2tb.ai.15months_eft",
+        "g1.2tb.ai.12months_eft",
+        "g1.2tb.ai.6months_eft",
+        "g1.2tb.ai.4months_eft",
+        "g1.2tb.ai.3months_eft",
+        "g1.2tb.ai.2months_eft",
+        "g1.2tb.ai.1month_eft",
+        "g1.play.helium",
+        "g1.play.helium.student",
+        "g1.helium.12months_eft",
+        "g1.100gb",
+        "g1.100gb.1year_eft",
+        "g1.200gb",
+        "g1.2tb",
+        "g1.2tb.1year_eft",
+    )
+
     val defaultSkus: List<String> = ultraSkus + aiProPlusSkus + storageSkus + addonSkus
 
     private val ultraSet: Set<String> = ultraSkus.toSet()
@@ -355,6 +386,22 @@ internal object SkuCatalog {
 
     fun observedCount(): Int = observed.size
 
+    fun quickSkus(): List<String> {
+        val merged = LinkedHashSet<String>(quickDefaultSkus.size + observed.size + custom.size)
+        merged.addAll(observed.sorted())
+        merged.addAll(custom.sorted())
+        merged.addAll(quickDefaultSkus)
+        return merged.toList()
+    }
+
+    fun ultraScanSkus(): List<String> {
+        val merged = LinkedHashSet<String>(ultraSkus.size + observed.size + custom.size)
+        merged.addAll(observed.filter { ultraTierOf(it) != UltraTier.NONE }.sorted())
+        merged.addAll(custom.filter { ultraTierOf(it) != UltraTier.NONE }.sorted())
+        merged.addAll(ultraSkus)
+        return merged.toList()
+    }
+
     fun allSkus(): List<String> {
         val merged = LinkedHashSet<String>(defaultSkus.size + observed.size + custom.size)
         merged.addAll(observed.sorted())
@@ -364,6 +411,8 @@ internal object SkuCatalog {
     }
 
     fun chunkedSkus(batchSize: Int = BATCH_SIZE): List<List<String>> = allSkus().chunked(batchSize.coerceAtLeast(1))
+
+    fun chunkSkus(skus: List<String>, batchSize: Int = BATCH_SIZE): List<List<String>> = skus.distinct().chunked(batchSize.coerceAtLeast(1))
 
     private fun normalizeCandidate(raw: String): String? {
         if (raw.isEmpty()) return null

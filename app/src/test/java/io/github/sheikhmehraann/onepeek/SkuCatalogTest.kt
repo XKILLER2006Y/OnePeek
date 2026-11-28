@@ -83,4 +83,19 @@ class SkuCatalogTest {
         assertTrue(SkuCatalog.allSkus().contains("g1.custom.tier1"))
         assertTrue(SkuCatalog.allSkus().contains("g1.custom.tier2"))
     }
+
+    @Test
+    fun buildsCompactQuickAndUltraScanLists() {
+        val quick = SkuCatalog.quickSkus()
+        assertEquals(quick.size, quick.toSet().size)
+        assertTrue(quick.size <= 36)
+        assertTrue(quick.contains("g1.play.20tb"))
+        assertTrue(quick.contains("g1.play.ai.pro"))
+        assertTrue(quick.contains("g1.2tb.ai.12months_eft"))
+
+        val ultra = SkuCatalog.ultraScanSkus()
+        assertEquals(ultra.size, ultra.toSet().size)
+        assertEquals(SkuCatalog.ultraSkus.size, ultra.size)
+        assertTrue(SkuCatalog.chunkSkus(quick).size <= 2)
+    }
 }

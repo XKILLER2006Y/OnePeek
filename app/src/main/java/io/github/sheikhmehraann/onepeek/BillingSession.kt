@@ -5,6 +5,10 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.widget.EditText
 import android.widget.Toast
@@ -14,14 +18,19 @@ import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.ProductDetailsResponseListener
+import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
+import com.android.billingclient.api.QueryPurchasesParams
 import java.lang.ref.WeakReference
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class BillingSession(activity: Activity) {
     private val activityRef = WeakReference(activity)
+    private val uiHandler = Handler(Looper.getMainLooper())
     private var client: BillingClient? = null
+    private var progressDialog: AlertDialog? = null
+    private var lastScanStats: ScanStats? = null
 
     @Volatile
     private var requestId = 0
@@ -89,70 +98,282 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
-    fun query() {
+    fun showMenu() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+
+        val quickSkus = SkuCatalog.quickSkus()
+        val ultraSkus = SkuCatalog.ultraScanSkus()
+        val allSkus = SkuCatalog.allSkus()
+        val entries = arrayOf(
+            text(activity, R.string.menu_quick_scan, quickSkus.size),
+            text(activity, R.string.menu_ultra_scan, ultraSkus.size),
+            text(activity, R.string.menu_full_scan, allSkus.size),
+            text(activity, R.string.menu_custom_sku),
+            text(activity, R.string.menu_account, accountSummary(activity)),
+            text(activity, R.string.menu_subscriptions),
+            text(activity, R.string.menu_diagnostics),
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.menu_title, BuildConfig.VERSION_NAME))
+            .setItems(entries) { _, index ->
+                when (index) {
+                    0 -> scanSkus(quickSkus, text(activity, R.string.scan_label_quick))
+                    1 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
+                    2 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
+                    3 -> showCustomSkuDialog(activity)
+                    4 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    5 -> queryActiveSubscriptions()
+                    6 -> showDiagnostics()
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_close), null)
+            .show()
+    }
+
+    fun showDiagnostics() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        val report = buildDiagnosticsReport(activity)
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.dialog_diagnostics_title))
+            .setMessage(report)
+            .setPositiveButton(text(activity, R.string.action_copy)) { _, _ ->
+                copyToClipboard(activity, report)
+            }
+            .setNegativeButton(text(activity, R.string.action_close), null)
+            .show()
+    }
+
+    private fun scanSkus(skus: List<String>, label: String) {
         if (closed) return
         val activity = activityRef.get() ?: return
         AccountHint.load(activity.applicationContext)
-        requestId += 1
-        val currentId = requestId
-        client?.endConnection()
-        client = null
-        val totalSkus = SkuCatalog.allSkus().size
-        toastShort(R.string.status_querying, totalSkus)
 
-        try {
-            val billing = BillingClient.newBuilder(activity.applicationContext)
-                .setListener(
-                    PurchasesUpdatedListener { result, _ ->
-                        if (isCurrent(currentId)) {
-                            toastShort(R.string.status_purchase_callback, result.responseCode)
-                        }
-                    },
-                )
-                .enablePendingPurchases()
-                .build()
-            client = billing
-            billing.startConnection(
-                object : BillingClientStateListener {
-                    override fun onBillingSetupFinished(result: BillingResult) {
-                        if (!isCurrent(currentId)) return
-                        if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                            fetchAllBatches(billing, currentId)
-                        } else {
-                            fail(currentId, R.string.error_connect_failed, result.responseCode, result.debugMessage)
-                        }
-                    }
-
-                    override fun onBillingServiceDisconnected() {
-                        if (isCurrent(currentId)) {
-                            fail(currentId, R.string.error_disconnected)
-                        }
-                    }
-                },
-            )
-        } catch (t: Throwable) {
-            Log.e(TAG, "BillingClient init failed", t)
-            fail(currentId, R.string.error_init_failed, t.javaClass.simpleName)
-        }
-    }
-
-    private fun fetchAllBatches(billing: BillingClient, id: Int) {
-        val batches = SkuCatalog.chunkedSkus()
+        val batches = SkuCatalog.chunkSkus(skus)
         if (batches.isEmpty()) {
-            onUi(id) { showOfferList(it, id, emptyList(), FilterMode.ALL) }
+            showOfferList(activity, requestId, emptyList(), FilterMode.ALL)
             return
         }
 
-        val remaining = AtomicInteger(batches.size)
-        val lock = Any()
-        val seenKeys = LinkedHashSet<String>()
-        val collected = mutableListOf<OfferEntry>()
-        var okBatches = 0
-        var lastError: BillingResult? = null
+        val currentId = startNewRequest()
+        showProgressDialog(
+            activity,
+            currentId,
+            text(activity, R.string.progress_connecting, accountSummary(activity)),
+            onStop = {
+                cancelCurrentScan(currentId)
+            },
+        )
 
-        for (batch in batches) {
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            onReady = { billing ->
+                runPacedScan(billing, currentId, label, skus.distinct().size, batches)
+            },
+            onConnectFailed = { code, message ->
+                val stats = ScanStats(
+                    label = label,
+                    requestedSkus = skus.distinct().size,
+                    totalBatches = batches.size,
+                    lastErrorCode = code,
+                    lastErrorMessage = message,
+                )
+                lastScanStats = stats
+                HookDiagnostics.recordScanSummary(stats.formatSummary())
+                dismissProgressDialog()
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun runPacedScan(
+        initialBilling: BillingClient,
+        id: Int,
+        label: String,
+        requestedSkus: Int,
+        batches: List<List<String>>,
+    ) {
+        var billing = initialBilling
+        val attempts = IntArray(batches.size)
+        val retryQueue = ArrayDeque<Int>()
+        val seenKeys = LinkedHashSet<String>()
+        val seenProducts = LinkedHashSet<String>()
+        val collected = mutableListOf<OfferEntry>()
+
+        var nextIndex = 0
+        var active = 0
+        var completedBatches = 0
+        var okBatches = 0
+        var failedBatches = 0
+        var timedOutBatches = 0
+        var retriedBatches = 0
+        var queriedSkus = 0
+        var lastErrorCode: Int? = null
+        var lastErrorMessage = ""
+        var concurrency = BatchPolicy.MAX_CONCURRENCY
+        var nextLaunchAt = 0L
+        var pauseUntil = 0L
+        var pumpScheduled = false
+        var finishedScan = false
+        var reconnecting = false
+        var reconnectCount = 0
+
+        lateinit var pump: () -> Unit
+
+        fun currentStats(canceled: Boolean = false): ScanStats = ScanStats(
+            label = label,
+            requestedSkus = requestedSkus,
+            totalBatches = batches.size,
+            completedBatches = completedBatches,
+            okBatches = okBatches,
+            failedBatches = failedBatches,
+            timedOutBatches = timedOutBatches,
+            retriedBatches = retriedBatches,
+            queriedSkus = queriedSkus,
+            returnedProducts = seenProducts.size,
+            returnedOffers = collected.size,
+            lastErrorCode = lastErrorCode,
+            lastErrorMessage = lastErrorMessage,
+            canceled = canceled,
+        )
+
+        fun finishScan(canceled: Boolean) {
+            if (finishedScan || !isCurrent(id)) return
+            finishedScan = true
+            val stats = currentStats(canceled)
+            lastScanStats = stats
+            HookDiagnostics.recordScanSummary(stats.formatSummary())
+            val snapshot = sortOffers(collected)
+
+            onUi(id) { activity ->
+                dismissProgressDialog()
+                if (snapshot.isNotEmpty()) {
+                    if (stats.failedBatches > 0) {
+                        toastLong(R.string.status_partial_failure, stats.failedBatches, snapshot.size)
+                    } else if (canceled) {
+                        toastShort(R.string.status_scan_stopped)
+                    }
+                    showOfferList(activity, id, snapshot, defaultFilterMode(snapshot))
+                } else if (stats.okBatches == 0 && stats.lastErrorCode != null && !canceled) {
+                    val errorMsg = if (stats.lastErrorCode == BatchPolicy.CODE_SERVICE_TIMEOUT) {
+                        text(activity, R.string.error_query_timeout)
+                    } else {
+                        text(activity, R.string.error_query_failed, stats.lastErrorCode, stats.lastErrorMessage)
+                    }
+                    showErrorDialog(id, errorMsg)
+                } else {
+                    showOfferList(activity, id, emptyList(), FilterMode.ALL)
+                }
+            }
+        }
+
+        fun updateProgress() {
+            onUi(id) { activity ->
+                progressDialog?.setMessage(
+                    text(
+                        activity,
+                        R.string.progress_body,
+                        label,
+                        completedBatches,
+                        batches.size,
+                        queriedSkus,
+                        requestedSkus,
+                        collected.size,
+                        accountSummary(activity),
+                    ),
+                )
+            }
+        }
+
+        onUi(id) { activity ->
+            showProgressDialog(
+                activity,
+                id,
+                text(
+                    activity,
+                    R.string.progress_body,
+                    label,
+                    0,
+                    batches.size,
+                    0,
+                    requestedSkus,
+                    0,
+                    accountSummary(activity),
+                ),
+                onStop = {
+                    finishScan(canceled = true)
+                },
+            )
+        }
+
+        fun handleBatchDone(
+            index: Int,
+            code: Int,
+            message: String,
+            details: List<ProductDetails>,
+        ) {
+            if (finishedScan || !isCurrent(id)) return
+            if (code == BillingClient.BillingResponseCode.OK) {
+                okBatches += 1
+                completedBatches += 1
+                queriedSkus += batches[index].size
+                for (product in details) {
+                    seenProducts.add(product.productId)
+                    for (offer in product.subscriptionOfferDetails.orEmpty()) {
+                        val entry = buildOfferEntry(product, offer)
+                        if (seenKeys.add(entry.dedupKey)) {
+                            collected.add(entry)
+                        }
+                    }
+                }
+                updateProgress()
+                pump()
+                return
+            }
+
+            lastErrorCode = code
+            lastErrorMessage = message
+            if (BatchPolicy.shouldRetry(code, attempts[index])) {
+                attempts[index] += 1
+                retriedBatches += 1
+                concurrency = BatchPolicy.nextConcurrencyAfterFailure(concurrency, code)
+                retryQueue.addLast(index)
+                pauseUntil = maxOf(pauseUntil, SystemClock.uptimeMillis() + BatchPolicy.retryDelayMs(attempts[index]))
+                Log.w(TAG, "Batch ${index + 1}/${batches.size} error=$code ($message); scheduling retry ${attempts[index]}")
+                pump()
+                return
+            }
+
+            failedBatches += 1
+            if (code == BatchPolicy.CODE_SERVICE_TIMEOUT) {
+                timedOutBatches += 1
+            }
+            completedBatches += 1
+            queriedSkus += batches[index].size
+            Log.w(TAG, "Batch ${index + 1}/${batches.size} failed permanently: code=$code ($message)")
+            updateProgress()
+            pump()
+        }
+
+        fun launchBatch(index: Int) {
+            active += 1
+            nextLaunchAt = SystemClock.uptimeMillis() + BatchPolicy.LAUNCH_INTERVAL_MS
+            val done = AtomicBoolean(false)
+            val watchdog = Runnable {
+                if (!done.compareAndSet(false, true)) return@Runnable
+                active -= 1
+                handleBatchDone(index, BatchPolicy.CODE_SERVICE_TIMEOUT, "Batch timed out", emptyList())
+            }
+            uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
+
             try {
-                val productList = batch.map { sku ->
+                val productList = batches[index].map { sku ->
                     QueryProductDetailsParams.Product.newBuilder()
                         .setProductId(sku)
                         .setProductType(BillingClient.ProductType.SUBS)
@@ -165,63 +386,234 @@ internal class BillingSession(activity: Activity) {
                 billing.queryProductDetailsAsync(
                     params,
                     ProductDetailsResponseListener { result, details ->
-                        if (!isCurrent(id)) return@ProductDetailsResponseListener
-                        synchronized(lock) {
-                            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                                okBatches += 1
-                                for (product in details.orEmpty()) {
-                                    for (offer in product.subscriptionOfferDetails.orEmpty()) {
-                                        val phases = offer.pricingPhases.pricingPhaseList.map { phase ->
-                                            OfferPhase(
-                                                amountMicros = phase.priceAmountMicros,
-                                                formattedPrice = phase.formattedPrice,
-                                                billingPeriod = phase.billingPeriod,
-                                                billingCycles = phase.billingCycleCount,
-                                                recurrenceMode = phase.recurrenceMode,
-                                                currencyCode = phase.priceCurrencyCode.orEmpty(),
-                                            )
-                                        }
-                                        val entry = OfferEntry(product, offer, phases)
-                                        if (seenKeys.add(entry.dedupKey)) {
-                                            collected.add(entry)
-                                        }
-                                    }
-                                }
-                            } else {
-                                lastError = result
-                            }
-                        }
-
-                        if (remaining.decrementAndGet() == 0) {
-                            val snapshot: List<OfferEntry>
-                            val hadSuccess: Boolean
-                            val error: BillingResult?
-                            synchronized(lock) {
-                                hadSuccess = okBatches > 0
-                                error = lastError
-                                snapshot = sortOffers(collected)
-                            }
-                            if (!hadSuccess && error != null) {
-                                fail(id, R.string.error_query_failed, error.responseCode, error.debugMessage)
-                            } else {
-                                val initialMode = defaultFilterMode(snapshot)
-                                onUi(id) { showOfferList(it, id, snapshot, initialMode) }
-                            }
+                        uiHandler.post {
+                            if (!done.compareAndSet(false, true)) return@post
+                            uiHandler.removeCallbacks(watchdog)
+                            active -= 1
+                            handleBatchDone(index, result.responseCode, result.debugMessage, details.orEmpty())
                         }
                     },
                 )
             } catch (t: Throwable) {
-                Log.e(TAG, "Product details batch failed", t)
-                if (remaining.decrementAndGet() == 0) {
-                    val snapshot = synchronized(lock) { sortOffers(collected) }
-                    if (snapshot.isEmpty()) {
-                        fail(id, R.string.error_query_exception, t.javaClass.simpleName)
+                if (done.compareAndSet(false, true)) {
+                    uiHandler.removeCallbacks(watchdog)
+                    active -= 1
+                    Log.e(TAG, "Batch ${index + 1} threw exception", t)
+                    handleBatchDone(index, BatchPolicy.CODE_ERROR, t.javaClass.simpleName, emptyList())
+                }
+            }
+        }
+
+        pump = {
+            if (!finishedScan && isCurrent(id)) {
+                if (completedBatches == batches.size && active == 0) {
+                    finishScan(canceled = false)
+                } else if (!reconnecting && !pumpScheduled && active < concurrency && (retryQueue.isNotEmpty() || nextIndex < batches.size)) {
+                    if (!billing.isReady && reconnectCount < 1) {
+                        val activity = activityRef.get()
+                        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                            reconnecting = true
+                            reconnectCount += 1
+                            connectBilling(
+                                activity = activity,
+                                id = id,
+                                onReady = { freshClient ->
+                                    billing = freshClient
+                                    reconnecting = false
+                                    pump()
+                                },
+                                onConnectFailed = { code, message ->
+                                    reconnecting = false
+                                    lastErrorCode = code
+                                    lastErrorMessage = message
+                                    finishScan(canceled = false)
+                                },
+                            )
+                        } else {
+                            finishScan(canceled = false)
+                        }
                     } else {
-                        onUi(id) { showOfferList(it, id, snapshot, defaultFilterMode(snapshot)) }
+                        val now = SystemClock.uptimeMillis()
+                        val delay = maxOf(nextLaunchAt - now, pauseUntil - now, 0L)
+                        if (delay > 0L) {
+                            pumpScheduled = true
+                            uiHandler.postDelayed(
+                                {
+                                    pumpScheduled = false
+                                    pump()
+                                },
+                                delay,
+                            )
+                        } else {
+                            val index = if (retryQueue.isNotEmpty()) retryQueue.removeFirst() else nextIndex++
+                            launchBatch(index)
+                            pump()
+                        }
                     }
                 }
             }
         }
+
+        uiHandler.post { pump() }
+    }
+
+    private fun queryActiveSubscriptions() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        AccountHint.load(activity.applicationContext)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_subs)
+
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            onReady = { billing ->
+                val done = AtomicBoolean(false)
+                val watchdog = Runnable {
+                    if (!done.compareAndSet(false, true)) return@Runnable
+                    showErrorDialog(currentId, text(activity, R.string.error_query_timeout))
+                }
+                uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
+                try {
+                    val params = QueryPurchasesParams.newBuilder()
+                        .setProductType(BillingClient.ProductType.SUBS)
+                        .build()
+                    billing.queryPurchasesAsync(params) { result, purchases ->
+                        uiHandler.post {
+                            if (!done.compareAndSet(false, true)) return@post
+                            uiHandler.removeCallbacks(watchdog)
+                            if (!isCurrent(currentId)) return@post
+                            if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                                showErrorDialog(
+                                    currentId,
+                                    text(activity, R.string.error_subs_failed, result.responseCode, result.debugMessage),
+                                )
+                                return@post
+                            }
+                            showSubscriptionsDialog(currentId, purchases.orEmpty())
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (done.compareAndSet(false, true)) {
+                        uiHandler.removeCallbacks(watchdog)
+                        showErrorDialog(currentId, text(activity, R.string.error_query_exception, t.javaClass.simpleName))
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun showSubscriptionsDialog(id: Int, purchases: List<Purchase>) {
+        onUi(id) { activity ->
+            val relevant = purchases.filter { it.packageName == OverlayController.GOOGLE_ONE_PACKAGE }
+            if (relevant.isEmpty()) {
+                AlertDialog.Builder(activity)
+                    .setTitle(text(activity, R.string.dialog_subs_title))
+                    .setMessage(text(activity, R.string.dialog_subs_empty, accountSummary(activity)))
+                    .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                        if (isCurrent(id)) showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    }
+                    .setNegativeButton(text(activity, R.string.action_ok), null)
+                    .show()
+                return@onUi
+            }
+            val summary = buildString {
+                append("Account: ${accountSummary(activity)}\n\n")
+                for (purchase in relevant) {
+                    val state = if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) "Purchased" else "Pending"
+                    val renew = if (purchase.isAutoRenewing) "Auto-renewing" else "Canceled / not renewing"
+                    val ack = if (purchase.isAcknowledged) "Acknowledged" else "Unacknowledged"
+                    append("- ${purchase.products.joinToString(", ")}\n")
+                    append("  $state | $renew | $ack\n")
+                }
+            }
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.dialog_subs_title))
+                .setMessage(summary.trimEnd())
+                .setPositiveButton(text(activity, R.string.action_copy)) { _, _ ->
+                    copyToClipboard(activity, summary)
+                }
+                .setNegativeButton(text(activity, R.string.action_close), null)
+                .show()
+        }
+    }
+
+    private fun connectBilling(
+        activity: Activity,
+        id: Int,
+        onReady: (BillingClient) -> Unit,
+        onConnectFailed: (Int, String) -> Unit,
+    ) {
+        client?.endConnection()
+        client = null
+        val setupHandled = AtomicBoolean(false)
+        val watchdog = Runnable {
+            if (!setupHandled.compareAndSet(false, true)) return@Runnable
+            if (isCurrent(id)) {
+                onConnectFailed(BatchPolicy.CODE_SERVICE_TIMEOUT, "Billing connection timed out")
+            }
+        }
+        uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
+
+        try {
+            val billing = BillingClient.newBuilder(activity.applicationContext)
+                .setListener(
+                    PurchasesUpdatedListener { result, _ ->
+                        if (isCurrent(id)) {
+                            toastShort(R.string.status_purchase_callback, result.responseCode)
+                        }
+                    },
+                )
+                .enablePendingPurchases()
+                .build()
+            client = billing
+            billing.startConnection(
+                object : BillingClientStateListener {
+                    override fun onBillingSetupFinished(result: BillingResult) {
+                        uiHandler.post {
+                            if (!setupHandled.compareAndSet(false, true)) return@post
+                            uiHandler.removeCallbacks(watchdog)
+                            if (!isCurrent(id)) return@post
+                            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                                onReady(billing)
+                            } else {
+                                onConnectFailed(result.responseCode, result.debugMessage)
+                            }
+                        }
+                    }
+
+                    override fun onBillingServiceDisconnected() {
+                        Log.w(TAG, "Play Billing service disconnected")
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            if (setupHandled.compareAndSet(false, true)) {
+                uiHandler.removeCallbacks(watchdog)
+                Log.e(TAG, "BillingClient init failed", t)
+                onConnectFailed(BatchPolicy.CODE_ERROR, t.javaClass.simpleName)
+            }
+        }
+    }
+
+    private fun buildOfferEntry(
+        product: ProductDetails,
+        offer: ProductDetails.SubscriptionOfferDetails,
+    ): OfferEntry {
+        val phases = offer.pricingPhases.pricingPhaseList.map { phase ->
+            OfferPhase(
+                amountMicros = phase.priceAmountMicros,
+                formattedPrice = phase.formattedPrice,
+                billingPeriod = phase.billingPeriod,
+                billingCycles = phase.billingCycleCount,
+                recurrenceMode = phase.recurrenceMode,
+                currencyCode = phase.priceCurrencyCode.orEmpty(),
+            )
+        }
+        return OfferEntry(product, offer, phases)
     }
 
     private fun sortOffers(entries: List<OfferEntry>): List<OfferEntry> = entries.sortedWith(
@@ -255,10 +647,10 @@ internal class BillingSession(activity: Activity) {
                 .setTitle(text(activity, R.string.dialog_offers_title))
                 .setMessage(text(activity, R.string.dialog_offers_empty, accountSummary(activity)))
                 .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
-                    if (isCurrent(id)) showAccountPicker(activity, id, allOffers, mode)
+                    if (isCurrent(id)) showAccountPicker(activity, id, allOffers, mode, rescanOnSelect = true)
                 }
-                .setNeutralButton(text(activity, R.string.action_add_sku)) { _, _ ->
-                    if (isCurrent(id)) showCustomSkuDialog(activity, id)
+                .setNeutralButton(text(activity, R.string.action_diagnostics)) { _, _ ->
+                    showDiagnostics()
                 }
                 .setNegativeButton(text(activity, R.string.action_ok), null)
                 .show()
@@ -293,7 +685,7 @@ internal class BillingSession(activity: Activity) {
                 if (isCurrent(id)) showFilterPicker(activity, id, allOffers, effectiveMode)
             }
             .setNeutralButton(text(activity, R.string.action_add_sku)) { _, _ ->
-                if (isCurrent(id)) showCustomSkuDialog(activity, id)
+                if (isCurrent(id)) showCustomSkuDialog(activity)
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
             .show()
@@ -334,7 +726,7 @@ internal class BillingSession(activity: Activity) {
                 }
             }
             .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
-                if (isCurrent(id)) showAccountPicker(activity, id, allOffers, current)
+                if (isCurrent(id)) showAccountPicker(activity, id, allOffers, current, rescanOnSelect = true)
             }
             .setNeutralButton(text(activity, R.string.action_copy_report)) { _, _ ->
                 if (isCurrent(id)) {
@@ -354,7 +746,13 @@ internal class BillingSession(activity: Activity) {
         return text(activity, R.string.account_auto_short, observed)
     }
 
-    private fun showAccountPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>, mode: FilterMode) {
+    private fun showAccountPicker(
+        activity: Activity,
+        id: Int,
+        allOffers: List<OfferEntry>,
+        mode: FilterMode,
+        rescanOnSelect: Boolean,
+    ) {
         val accounts = AccountHint.googleAccounts(activity)
         val observed = AccountHint.observedAccount
         val autoLabel = if (observed != null) {
@@ -372,7 +770,9 @@ internal class BillingSession(activity: Activity) {
                 if (!isCurrent(id)) return@setSingleChoiceItems
                 AccountHint.select(activity, if (index == 0) null else accounts[index - 1])
                 toastShort(R.string.status_account_saved, accountSummary(activity))
-                query()
+                if (rescanOnSelect) {
+                    scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
+                }
             }
             .setNegativeButton(text(activity, R.string.action_cancel)) { _, _ ->
                 if (isCurrent(id) && allOffers.isNotEmpty()) showOfferList(activity, id, allOffers, mode)
@@ -381,6 +781,30 @@ internal class BillingSession(activity: Activity) {
         if (accounts.isEmpty()) {
             Toast.makeText(activity, text(activity, R.string.status_account_list_empty), Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun buildDiagnosticsReport(activity: Activity): String {
+        val hostVersion = runCatching {
+            val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "${info.versionName.orEmpty()} ($code)"
+        }.getOrDefault("unknown")
+
+        val maskedEffective = AccountHint.effectiveAccount?.let(AccountHint::mask) ?: "Auto (Play default)"
+        val maskedObserved = AccountHint.observedAccount?.let(AccountHint::mask) ?: "none observed yet"
+        return HookDiagnostics.formatReport(
+            moduleVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.COMMIT_HASH})",
+            hostVersion = hostVersion,
+            maskedEffectiveAccount = maskedEffective,
+            maskedObservedAccount = maskedObserved,
+            observedSkuCount = SkuCatalog.observedCount(),
+            catalogSkuCount = SkuCatalog.allSkus().size,
+        )
     }
 
     private fun formatScanReport(activity: Activity, allOffers: List<OfferEntry>): String = buildString {
@@ -393,7 +817,8 @@ internal class BillingSession(activity: Activity) {
         append("OnePeek Scan Report\n")
         append("Account: $maskedAccount\n")
         append("Billing currency: $currencies\n")
-        append("Scanned SKUs: ${SkuCatalog.allSkus().size} (Ultra: ${SkuCatalog.ultraSkus.size}, Live captured: ${SkuCatalog.observedCount()})\n")
+        lastScanStats?.let { append("Scan: ${it.formatSummary()}\n") }
+        append("Catalog SKUs: ${SkuCatalog.allSkus().size} (Ultra: ${SkuCatalog.ultraSkus.size}, Live captured: ${SkuCatalog.observedCount()})\n")
         append("Returned offers: ${allOffers.size} | Ultra free trials: ${ultraFree.size} | Ultra intro promos: ${ultraPromos.size} | Total Ultra: ${ultraAll.size} | All free trials: ${allTrials.size}\n")
         if (ultraAll.isNotEmpty()) {
             append("\n--- Ultra Plans & Trials ---\n")
@@ -411,7 +836,7 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
-    private fun showCustomSkuDialog(activity: Activity, id: Int) {
+    private fun showCustomSkuDialog(activity: Activity) {
         val input = EditText(activity).apply {
             hint = text(activity, R.string.hint_custom_sku)
             setSingleLine(true)
@@ -422,12 +847,11 @@ internal class BillingSession(activity: Activity) {
             .setView(input)
             .setNegativeButton(text(activity, R.string.action_cancel), null)
             .setPositiveButton(text(activity, R.string.action_query)) { _, _ ->
-                if (!isCurrent(id)) return@setPositiveButton
                 val added = SkuCatalog.addCustom(input.text?.toString().orEmpty())
                 if (added.isEmpty()) {
                     toastShort(R.string.status_invalid_sku)
                 } else {
-                    query()
+                    scanSkus(added, text(activity, R.string.scan_label_custom))
                 }
             }
             .show()
@@ -443,7 +867,7 @@ internal class BillingSession(activity: Activity) {
         val summary = formatOfferSummary(activity, offer)
         val message = summary + text(activity, R.string.detail_disclaimer)
 
-        val dialog = AlertDialog.Builder(activity)
+        AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.dialog_details_title))
             .setMessage(message)
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
@@ -452,30 +876,112 @@ internal class BillingSession(activity: Activity) {
             .setNeutralButton(text(activity, R.string.action_copy)) { _, _ ->
                 copyToClipboard(activity, summary)
             }
-
-        if (offer.isPromoOrTrial) {
-            dialog.setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
                 AlertDialog.Builder(activity)
                     .setTitle(text(activity, R.string.confirm_title))
-                    .setMessage(text(activity, R.string.confirm_message))
+                    .setMessage(
+                        text(
+                            activity,
+                            R.string.confirm_message,
+                            accountSummary(activity),
+                            offer.product.productId,
+                            formatPhases(activity, offer.phases),
+                        ),
+                    )
                     .setNegativeButton(text(activity, R.string.action_cancel), null)
                     .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
-                        launchCheckout(activity, id, offer)
+                        refreshAndLaunchCheckout(activity, id, offer)
                     }
                     .show()
             }
-        }
-        dialog.show()
+            .show()
     }
 
-    private fun launchCheckout(activity: Activity, id: Int, offer: OfferEntry) {
+    private fun refreshAndLaunchCheckout(activity: Activity, id: Int, offer: OfferEntry) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
-        val billing = client
-        if (billing == null || !billing.isReady) {
-            fail(id, R.string.error_disconnected)
+        val existing = client
+        if (existing != null && existing.isReady) {
+            refreshOfferAndLaunch(activity, existing, id, offer)
             return
         }
+        toastShort(R.string.status_reconnecting)
+        connectBilling(
+            activity = activity,
+            id = id,
+            onReady = { freshBilling ->
+                refreshOfferAndLaunch(activity, freshBilling, id, offer)
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(id, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
 
+    private fun refreshOfferAndLaunch(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        offer: OfferEntry,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        toastShort(R.string.status_refreshing_offer)
+        val done = AtomicBoolean(false)
+        val watchdog = Runnable {
+            if (!done.compareAndSet(false, true)) return@Runnable
+            launchBillingFlowDirect(activity, billing, id, offer)
+        }
+        uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
+
+        try {
+            val product = QueryProductDetailsParams.Product.newBuilder()
+                .setProductId(offer.product.productId)
+                .setProductType(BillingClient.ProductType.SUBS)
+                .build()
+            val params = QueryProductDetailsParams.newBuilder()
+                .setProductList(listOf(product))
+                .build()
+            billing.queryProductDetailsAsync(
+                params,
+                ProductDetailsResponseListener { result, details ->
+                    uiHandler.post {
+                        if (!done.compareAndSet(false, true)) return@post
+                        uiHandler.removeCallbacks(watchdog)
+                        if (!isCurrent(id)) return@post
+                        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                            launchBillingFlowDirect(activity, billing, id, offer)
+                            return@post
+                        }
+                        val freshProduct = details.orEmpty().firstOrNull { it.productId == offer.product.productId }
+                        val freshOffer = freshProduct?.subscriptionOfferDetails.orEmpty().firstOrNull {
+                            it.basePlanId == offer.details.basePlanId && it.offerId == offer.details.offerId
+                        }
+                        if (freshProduct == null || freshOffer == null) {
+                            showErrorDialog(id, text(activity, R.string.error_offer_unavailable))
+                            return@post
+                        }
+                        launchBillingFlowDirect(activity, billing, id, buildOfferEntry(freshProduct, freshOffer))
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            if (done.compareAndSet(false, true)) {
+                uiHandler.removeCallbacks(watchdog)
+                launchBillingFlowDirect(activity, billing, id, offer)
+            }
+        }
+    }
+
+    private fun launchBillingFlowDirect(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        offer: OfferEntry,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        if (!billing.isReady) {
+            showErrorDialog(id, text(activity, R.string.error_disconnected))
+            return
+        }
         try {
             val item = BillingFlowParams.ProductDetailsParams.newBuilder()
                 .setProductDetails(offer.product)
@@ -486,12 +992,73 @@ internal class BillingSession(activity: Activity) {
                 .build()
             val result = billing.launchBillingFlow(activity, params)
             if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                fail(id, R.string.error_checkout_failed, result.responseCode, result.debugMessage)
+                showErrorDialog(
+                    id,
+                    text(activity, R.string.error_checkout_failed, result.responseCode, result.debugMessage),
+                )
             }
         } catch (t: Throwable) {
             Log.e(TAG, "launchBillingFlow threw", t)
-            fail(id, R.string.error_checkout_exception, t.javaClass.simpleName)
+            showErrorDialog(id, text(activity, R.string.error_checkout_exception, t.javaClass.simpleName))
         }
+    }
+
+    private fun showProgressDialog(
+        activity: Activity,
+        id: Int,
+        message: String,
+        onStop: () -> Unit,
+    ) {
+        dismissProgressDialog()
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        progressDialog = AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.progress_title))
+            .setMessage(message)
+            .setNegativeButton(text(activity, R.string.action_stop)) { _, _ ->
+                onStop()
+            }
+            .setOnCancelListener {
+                onStop()
+            }
+            .show()
+    }
+
+    private fun dismissProgressDialog() {
+        runCatching { progressDialog?.dismiss() }
+        progressDialog = null
+    }
+
+    private fun cancelCurrentScan(id: Int) {
+        if (!isCurrent(id)) return
+        requestId += 1
+        dismissProgressDialog()
+        client?.endConnection()
+        client = null
+        toastShort(R.string.status_scan_stopped)
+    }
+
+    private fun showErrorDialog(id: Int, message: String) {
+        Log.w(TAG, message)
+        onUi(id) { activity ->
+            dismissProgressDialog()
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.dialog_error_title))
+                .setMessage(message)
+                .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = true)
+                }
+                .setNeutralButton(text(activity, R.string.action_diagnostics)) { _, _ ->
+                    showDiagnostics()
+                }
+                .setNegativeButton(text(activity, R.string.action_ok), null)
+                .show()
+        }
+    }
+
+    private fun startNewRequest(): Int {
+        requestId += 1
+        dismissProgressDialog()
+        return requestId
     }
 
     private fun formatOfferSummary(activity: Activity, offer: OfferEntry): String = buildString {
@@ -570,7 +1137,7 @@ internal class BillingSession(activity: Activity) {
 
     private fun copyToClipboard(activity: Activity, content: String) {
         val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("OnePeek Offer", content))
+        clipboard.setPrimaryClip(ClipData.newPlainText("OnePeek", content))
         toastShort(R.string.status_copied)
     }
 
@@ -591,14 +1158,6 @@ internal class BillingSession(activity: Activity) {
 
     private fun text(activity: Activity, resId: Int, vararg args: Any): String = ModuleResources.text(activity, resId, *args)
 
-    private fun fail(id: Int, resId: Int, vararg args: Any) {
-        onUi(id) { activity ->
-            val message = text(activity, resId, *args)
-            Log.w(TAG, message)
-            Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
-        }
-    }
-
     private fun toastShort(resId: Int, vararg args: Any) {
         val activity = activityRef.get() ?: return
         activity.runOnUiThread {
@@ -608,9 +1167,20 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
+    private fun toastLong(resId: Int, vararg args: Any) {
+        val activity = activityRef.get() ?: return
+        activity.runOnUiThread {
+            if (!closed && !activity.isFinishing && !activity.isDestroyed) {
+                Toast.makeText(activity, text(activity, resId, *args), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun close() {
         closed = true
         requestId += 1
+        uiHandler.removeCallbacksAndMessages(null)
+        dismissProgressDialog()
         client?.endConnection()
         client = null
         activityRef.clear()

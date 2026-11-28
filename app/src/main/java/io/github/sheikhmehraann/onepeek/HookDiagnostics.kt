@@ -1,0 +1,92 @@
+package io.github.sheikhmehraann.onepeek
+
+import java.util.Collections
+
+internal object HookDiagnostics {
+    @Volatile
+    private var flavor: String = "unknown"
+
+    @Volatile
+    private var framework: String = "unknown"
+
+    @Volatile
+    private var lastActivity: String? = null
+
+    @Volatile
+    private var attachedCount: Int = 0
+
+    @Volatile
+    private var lastScan: String? = null
+
+    private val installed = Collections.synchronizedSet(LinkedHashSet<String>())
+    private val failed = Collections.synchronizedMap(LinkedHashMap<String, String>())
+
+    fun setRuntime(flavorName: String, frameworkInfo: String) {
+        flavor = flavorName
+        framework = frameworkInfo
+    }
+
+    fun recordHookInstalled(id: String) {
+        failed.remove(id)
+        installed.add(id)
+    }
+
+    fun recordHookFailed(id: String, reason: String) {
+        failed[id] = reason
+    }
+
+    fun recordActivityAttached(activityName: String) {
+        lastActivity = activityName
+        attachedCount += 1
+    }
+
+    fun recordScanSummary(summary: String) {
+        lastScan = summary
+    }
+
+    fun installedHooks(): List<String> = synchronized(installed) { installed.toList() }
+
+    fun failedHooks(): Map<String, String> = synchronized(failed) { LinkedHashMap(failed) }
+
+    fun formatReport(
+        moduleVersion: String,
+        hostVersion: String,
+        maskedEffectiveAccount: String,
+        maskedObservedAccount: String,
+        observedSkuCount: Int,
+        catalogSkuCount: Int,
+    ): String = buildString {
+        append("OnePeek Diagnostics\n")
+        append("Module: $moduleVersion ($flavor)\n")
+        append("Framework: $framework\n")
+        append("Host app: $hostVersion\n")
+        append("Active account: $maskedEffectiveAccount\n")
+        append("Observed Google One account: $maskedObservedAccount\n")
+        append("Catalog SKUs: $catalogSkuCount (Live captured: $observedSkuCount)\n")
+        append("Attached activities: $attachedCount")
+        lastActivity?.let { append(" (last: ${it.substringAfterLast('.')})") }
+        append('\n')
+        val ok = installedHooks()
+        val bad = failedHooks()
+        append("Installed hooks (${ok.size}): ${if (ok.isEmpty()) "none" else ok.joinToString(", ")}\n")
+        if (bad.isNotEmpty()) {
+            append("Failed hooks (${bad.size}):\n")
+            for ((hookId, reason) in bad) {
+                append("- $hookId: $reason\n")
+            }
+        }
+        lastScan?.let {
+            append("Last scan: $it\n")
+        }
+    }
+
+    internal fun resetForTest() {
+        flavor = "unknown"
+        framework = "unknown"
+        lastActivity = null
+        attachedCount = 0
+        lastScan = null
+        installed.clear()
+        failed.clear()
+    }
+}

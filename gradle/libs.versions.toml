@@ -1,12 +1,14 @@
 [versions]
 agp = "9.1.0"
 libxposed-api = "102.0.0"
+xposed-legacy-api = "82"
 play-billing = "5.2.1"
 spotless = "8.10.2"
 junit = "4.13.2"
 
 [libraries]
 libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed-api" }
+xposed-legacy-api = { module = "de.robv.android.xposed:api", version.ref = "xposed-legacy-api" }
 play-billing = { module = "com.android.billingclient:billing", version.ref = "play-billing" }
 junit = { module = "junit:junit", version.ref = "junit" }
 

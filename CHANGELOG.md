@@ -2,6 +2,25 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.7.0-beta.1] - 2026-11-29
+
+Universal Xposed API 82/93 compatibility flavor, paced retry-and-timeout Play Billing scanner, Hide My Applist / LSPatch resilient string loading, edge-to-edge button placement for Google One `1.336` (`targetSdk 37`), and built-in diagnostics.
+
+### Added
+
+- Dual Gradle product flavors separating **`universal`** (classic Xposed API 82/93 via `assets/xposed_init` and `xposedmodule`, compatible with LSPosed 1.9.2/1.9.3, JingMatrix LSPosed API 100, JingMatrix Vector API 102, ReLSPosed, and LSPatch) from **`api102`** (native `libxposed` API 102 via `META-INF/xposed/*`), preventing classic LSPosed's `java_init.list` loader from rejecting or crashing on API 102 modules.
+- Interactive top-level `Offers` menu offering **Quick Scan** (~28 high-yield Ultra & EFT SKUs in 2 batches), **Ultra Plans & Trials Scan** (69 SKUs), **Full Catalog Scan** (231+ SKUs), **Add Custom SKU**, top-level **Account** picker, **Active Subscriptions** (`queryPurchasesAsync`), and **Diagnostics & Last Report** (also reachable via long-press on the `Offers` pill).
+- Pure-Kotlin `BatchPolicy`, `ScanStats`, and `HookDiagnostics` modules with new `BatchPolicyTest`, `HookDiagnosticsTest`, and expanded `SkuCatalogTest` JUnit 4 suites.
+- `android:description` on `<application>` so modern Xposed managers display the module description properly.
+
+### Fixed
+
+- Replaced the unthrottled 13-batch simultaneous `queryProductDetailsAsync` loop (which could hang indefinitely if any batch timed out or disconnected) with a paced scheduler (`MAX_CONCURRENCY = 2`, `100 ms` pacing, `15 s` per-batch watchdog timeout, automatic retry with backoff and reconnect on transient Play Billing errors, live progress dialog with `Stop`, and partial-result display).
+- Hardened `ModuleResources` with a three-tier resolver (`PackageManager.getResourcesForApplication` -> direct `AssetManager.addAssetPath` -> built-in English fallback map) so Hide My Applist (HMA) or LSPatch package-visibility restrictions never crash Google One or prevent the `Offers` pill from appearing.
+- Isolated every hook registration (`Activity.onResume`, `Activity.onDestroy`, `Bundle.putStringArrayList`, `Bundle.getStringArrayList`, `BaseBundle.putString`) in independent `try/catch` blocks and wrapped UI attachment in `try/catch` so an optional hook failure never disables the `Offers` button.
+- Added Android 15/16/17 (`targetSdk 37`) `WindowInsets` bottom-margin awareness and `bringToFront()` refresh on `OverlayController` so the `Offers` button stays visible above edge-to-edge navigation bars.
+- Updated Play Checkout launch to work on all offer types (still behind the two-step confirmation dialog showing account, SKU, and full pricing phases), automatically reconnect `BillingClient` if disconnected, and refresh the offer token before calling `launchBillingFlow`.
+
 ## [0.6.0-beta.1] - 2026-11-29
 
 Multi-account Play Billing `accountName` binding, compound ISO-8601 duration parsing (`P52W1D`, `P26W2D`, `P13W1D`, `P8W6D`, `P4W3D`), and expanded 231-SKU live-observed catalog.

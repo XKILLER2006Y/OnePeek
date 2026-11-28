@@ -1,44 +1,36 @@
 # Architecture
 
-OnePeek is a single-purpose libxposed API 102 module built strictly for `com.google.android.apps.subscriptions.red` (Google One), verified longitudinally against shipped Google One `1.191.571481160` (2025, Billing `6.0.1`), `1.335.1018429345` (`680972`), and `1.336.1024043136` (`682232`, Billing `9.2.0`).
+OnePeek is a single-purpose Xposed module built strictly for `com.google.android.apps.subscriptions.red` (Google One), verified longitudinally against shipped Google One `1.191.571481160` (2025, Billing `6.0.1`), `1.335.1018429345` (`680972`), and `1.336.1024043136` (`682232`, Billing `9.2.0`, `targetSdk 37`).
 
-## Process Identity and Hook Surface
+## Xposed Framework Flavors
 
-Play Billing scopes subscription catalogs by the calling package UID passed over Android Binder to `com.android.vending` (`IInAppBillingService`). By executing inside Google One's process, OnePeek queries Google One subscription offers through Google's standard Billing Library without depending on any R8-obfuscated Google One classes.
+Classic LSPosed (`1.9.2` / `1.9.3` and JingMatrix `1.10.x` API 100) checks `META-INF/xposed/java_init.list` before `assets/xposed_init`. Shipping API 102 metadata inside the same APK breaks classic LSPosed because it tries to instantiate an API 102 `XposedModule()` class against the incompatible API 100 signature. OnePeek therefore builds two clean product flavors sharing the same core codebase:
 
-Five protective framework hooks are installed:
+1. **`universal` (default):** Classic Xposed API 82/93 (`assets/xposed_init`, `xposedmodule=true`, `xposedminversion=82`, `xposedscope=@array/xposed_scope`) with zero `META-INF/xposed/*` files. Runs on LSPosed 1.9.2/1.9.3, JingMatrix LSPosed (API 93/100), JingMatrix Vector (API 102 via its built-in `legacy/` bridge), ReLSPosed, and LSPatch.
+2. **`api102`:** Native `libxposed:api:102` (`META-INF/xposed/{java_init.list,module.prop,scope.list}`, `staticScope=true`) with zero `assets/xposed_init` file, for native API 102 frameworks such as JingMatrix Vector.
 
-1. `onepeek.activity.resume` (`Activity.onResume`, after): attaches the floating `Offers` pill to `decorView`, skipping `com.android.billingclient.*` (`ProxyBillingActivity`, `ProxyBillingActivityV2`) and six non-UI wrapper/gateway activities verified in Google One `1.336`'s manifest (`PlayCoreDialogWrapperActivity`, `TransparentGoogleOneSdkActivity`, `GatewayActivity`, `AnimatedGatewayActivity`, `GoogleApiActivity`, `SystemTrayActivity`).
+## Process Identity, Isolated Hooks, and HMA-Safe Resources
+
+Play Billing scopes subscription catalogs by the calling package UID passed over Android Binder to `com.android.vending` (`IInAppBillingService`). Executing inside Google One's process lets OnePeek query official Play Billing offers without coupling to any R8-obfuscated Google One classes.
+
+Five hooks are registered independently (each inside its own `try/catch` and tracked by `HookDiagnostics`):
+
+1. `onepeek.activity.resume` (`Activity.onResume`, after): attaches or brings to front the floating `Offers` pill on `decorView` with Android 15/16/17 (`targetSdk 37`) `WindowInsets` bottom-margin offset, skipping `com.android.billingclient.*` (`ProxyBillingActivity`, `ProxyBillingActivityV2`) and six non-UI wrapper/gateway activities verified in Google One `1.336`'s manifest (`PlayCoreDialogWrapperActivity`, `TransparentGoogleOneSdkActivity`, `GatewayActivity`, `AnimatedGatewayActivity`, `GoogleApiActivity`, `SystemTrayActivity`).
 2. `onepeek.activity.destroy` (`Activity.onDestroy`, before): closes the per-Activity `BillingSession` and ends its `BillingClient` connection.
-3. `onepeek.bundle.skus` (`Bundle.putStringArrayList`, before): watches exclusively for keys `ITEM_ID_LIST` and `SKU_SERIALIZED_DOCID_LIST`. Static analysis of Google One `1.191` through `1.336` confirmed that Google One hardcodes at most `g1.100gb` locally and receives all other subscription SKUs dynamically from Google servers (`SubscriptionsManagementService.GetStorageUpsellFlowUrl`, `SubscriptionsApiMobileService.ListEligiblePlans`, `GetDynamicStorefrontInfo`, and `1.336`'s `PurchaseWebViewInterfaceImpl` JS bridge) before passing them to Play Billing `9.2.0`.
-4. `onepeek.bundle.details` (`Bundle.getStringArrayList`, after): passively reads `DETAILS_LIST` and `UNFETCHED_PRODUCT_LIST` returned from Play Store to Google One's Billing `9.2.0` client (`Lhbu;.C`), extracting all `"productId"` values (including nested `transitionPlanDetails` target SKUs) without mutating responses.
-5. `onepeek.bundle.account` (`BaseBundle.putString`, after): passively records Google One's own active billing `accountName` (written by `1.336` `Lhdf;->i`) and attaches `accountName` exclusively to OnePeek's Play Billing `5.2.1` request bundles (identified by `playBillingLibraryVersion == "5.2.1"`, leaving Google One's Billing `9.2.0` bundles untouched). A `ThreadLocal` guard prevents recursion, and `AccountHint` masks email addresses (`a***@gmail.com`) in logs and exported scan reports.
+3. `onepeek.bundle.skus` (`Bundle.putStringArrayList`, before): watches exclusively for `ITEM_ID_LIST` and `SKU_SERIALIZED_DOCID_LIST`, recording live server-delivered SKUs.
+4. `onepeek.bundle.details` (`Bundle.getStringArrayList`, after): passively reads `DETAILS_LIST` and `UNFETCHED_PRODUCT_LIST` returned to Google One's Billing `9.2.0` client (`Lhbu;->C`), extracting top-level and nested `transitionPlanDetails` `"productId"` values without mutating responses.
+5. `onepeek.bundle.account` (`BaseBundle.putString`, after): passively observes Google One's active billing `accountName` (written by `1.336` `Lhdf;->i` and `Lqtw;->b`) and attaches `accountName` exclusively to OnePeek's Play Billing `5.2.1` request bundles (`playBillingLibraryVersion == "5.2.1"`). A `ThreadLocal` guard prevents recursion, and `AccountHint` masks email addresses (`a***@gmail.com`) in logs and reports.
 
-## Play Billing 5.2.1 Compatibility Against Google One's Billing 9.2.0
+`ModuleResources` resolves strings through a three-tier waterfall (`PackageManager.getResourcesForApplication` -> direct `AssetManager.addAssetPath(modulePath)` -> built-in English fallback map) so Hide My Applist (HMA) or LSPatch package-visibility isolation can never break UI rendering or crash Google One.
 
-OnePeek pins `com.android.billingclient:billing:5.2.1` and disables code shrinking (`isMinifyEnabled = false`):
+## Paced Play Billing 5.2.1 Scanner and Checkout Flow
 
-- Google One `1.335` and `1.336` ship heavily R8-minified Play Billing `9.2.0` (`com.google.android.play.billingclient.version = 9.2.0`), yet their manifest still declares both `com.android.billingclient.api.ProxyBillingActivity` and `ProxyBillingActivityV2`, and their minified client still uses `IInAppBillingService` Binder transactions `901` (`PRODUCT_DETAILS`) and `8` (`getBuyIntentExtraParams`).
-- Leaving class names unminified guarantees `ProxyBillingActivity.class` resolves directly to Google One's manifest entry.
-- Play Billing `5.2.1`'s `BillingClientImpl` internally chunks `ITEM_ID_LIST` in steps of 20. `SkuCatalog` splits its 231 categorized SKUs (69 Ultra 5x/20x, 64 AI Pro/Plus/Student, 84 Core Storage/EFT/annual, 14 Add-On/Bundle, plus live/custom SKUs) into independent 18-SKU batches so a failure on one batch never discards offers returned by other batches.
-- Although Play Billing `5.2.1` does not expose public Java getters for `installmentPlanDetails` or `serializedDocid`, `ProductDetails.toString()` embeds the raw `jsonString` payload returned by Google Play. `OfferPricing.parseRawOfferMeta` slices the matching `offerIdToken` object to surface `commitmentPaymentsCount`, `subsequentCommitmentPaymentsCount`, and `serializedDocid` cleanly without reflection.
+OnePeek pins `com.android.billingclient:billing:5.2.1` with `isMinifyEnabled = false` so `com.android.billingclient.api.ProxyBillingActivity` resolves directly against Google One `1.336`'s manifest entry:
 
-## Offer Classification, Ultra 5x/20x Filtering, and Checkout Gate
-
-Mirroring Google One `1.336`'s three-bucket promotion taxonomy (`FREE_TRIAL_PROMOTION_OFFER`, `INTRO_PRICING_PROMOTION_OFFER`, `IMMEDIATE_PURCHASE`), its `.+eft.*` Extended Free Trial detector, and Google One's live `pricing_2026_11_16.json` tier matrix (`PRICE_GEN_AI_ULTRA_100_MONTHLY` 20 TB vs `PRICE_GEN_AI_ULTRA_200_MONTHLY` 30 TB):
-
-- `SkuCatalog.ultraTierOf` and `SkuCatalog.categoryOf` classify every SKU (including live-captured and custom SKUs, using both SKU ID and Play Billing product title) into `ULTRA_20X_30TB` (`[ULTRA 20x]`), `ULTRA_5X_20TB` (`[ULTRA 5x]`), `ULTRA_GENERIC` (`[ULTRA]`), `AI_PRO_PLUS`, `STORAGE`, `ADDON`, or `DYNAMIC`.
-- `OfferPricing` parses both standard and compound ISO-8601 periods (`P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?`, including Play Billing EFT periods like `P52W1D`, `P26W2D`, `P13W1D`, `P8W6D`, and `P4W3D`) into day equivalents, detects the active Play Store billing currency (`priceCurrencyCode`) across Google One's 63 regional currencies, classifies each offer into `FREE_TRIAL`, `INTRO_PROMO` (computing normalized daily-rate discount percentages between intro and recurring phases), or `BASE_PLAN`, flags EFT matches across `offerId`, `basePlanId`, and `offerTags`, and formats concise row summaries (`Free 1Y (EFT) -> $99.99/P1M`, `Intro -50% 3M ($124.99) -> $249.99/P1M`).
-- Returned offers are deduplicated by `(productId, basePlanId, offerId, offerToken)` and sorted by:
-
-1. Offer kind rank (`FREE_TRIAL` > `INTRO_PROMO` > `BASE_PLAN`)
-2. Ultra sub-tier priority (`ULTRA_20X_30TB` > `ULTRA_5X_20TB` > `ULTRA_GENERIC` > `NONE`)
-3. Total leading free duration in days (descending)
-4. Introductory discount percentage (descending)
-5. Product ID (ascending)
-6. Offer ID or base plan ID (ascending)
-
-The Offer List opens directly in `Ultra Free Trials` when Google Play returns `$0` Ultra trial offers (falling back to `All Free Trials`, then `All Trials & Intro Promos`, then `All Ultra Plans & Promos`, then `All Returned Offers`), and provides a `Filter` picker for switching between all 5 views or copying a full diagnostic scan report without re-querying Play Billing. Both `FREE_TRIAL` and `INTRO_PROMO` offers expose `Open Play Checkout`, which requires a second confirmation dialog and checks `billing.isReady` before invoking `BillingClient.launchBillingFlow`.
+- **Bounded concurrency and watchdog timeouts (`BatchPolicy` + `BillingSession`):** Batches of up to 18 SKUs are pumped with `MAX_CONCURRENCY = 2`, `100 ms` launch pacing, and a `15 s` watchdog per batch. Transient Play Billing errors (`SERVICE_TIMEOUT`, `SERVICE_DISCONNECTED`, `SERVICE_UNAVAILABLE`, `ERROR`) throttle concurrency to `1`, retry up to twice with linear backoff (`500 ms * attempt`), and attempt one clean `BillingClient` reconnect if disconnected. Any already-collected offers are always shown even if individual batches fail or the user taps `Stop`.
+- **Scan tiers:** Tapping `Offers` opens an instant menu supporting **Quick Scan** (~28 core Ultra/AI Pro/EFT/storage SKUs in 2 batches), **Ultra Plans & Trials Scan** (69 Ultra 5x/20x SKUs), **Full Catalog Scan** (231+ SKUs), **Add Custom SKU**, **Account** selection, **Active Subscriptions** (`queryPurchasesAsync`), and **Diagnostics & Last Report**.
+- **Offer classification and raw metadata (`OfferPricing` + `SkuCatalog`):** Parses standard and compound ISO-8601 durations (`P52W1D`, `P26W2D`, `P13W1D`, `P8W6D`, `P4W3D`), detects active Play Store currency (`priceCurrencyCode`), classifies `FREE_TRIAL` / `INTRO_PROMO` / `BASE_PLAN` plus EFT tags and Ultra sub-tiers (`[ULTRA 20x]` 30 TB vs `[ULTRA 5x]` 20 TB), and extracts `serializedDocid` and `installmentPlanDetails` from `ProductDetails.toString()` raw JSON without reflection.
+- **Two-step confirmed checkout:** Every offer opens a confirmation dialog displaying the active account, SKU, and full pricing phases. Before calling `BillingClient.launchBillingFlow`, OnePeek reconnects if needed and refreshes the single SKU via `queryProductDetailsAsync` to obtain a fresh `offerToken`.
 
 ## Explicit Non-Goals
 

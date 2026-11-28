@@ -1,22 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">OnePeek</string>
+    <string name="xposed_description">Inspect Google Play subscription offers inside Google One</string>
     <string name="button_inspect">Offers</string>
     <string name="button_inspect_desc">Inspect Google One Play Billing offers</string>
-    <string name="status_querying">Scanning %1$d Google One SKUs...</string>
+    <string name="menu_title">OnePeek (%1$s)</string>
+    <string name="menu_quick_scan">Quick Scan: Ultra &amp; Top Trials (%1$d SKUs)</string>
+    <string name="menu_ultra_scan">Ultra Plans &amp; Trials Scan (%1$d SKUs)</string>
+    <string name="menu_full_scan">Full Catalog Scan (%1$d SKUs)</string>
+    <string name="menu_custom_sku">Add Custom SKU</string>
+    <string name="menu_account">Account: %1$s</string>
+    <string name="menu_subscriptions">Active Subscriptions</string>
+    <string name="menu_diagnostics">Diagnostics &amp; Last Report</string>
+    <string name="scan_label_quick">Quick Scan</string>
+    <string name="scan_label_ultra">Ultra Scan</string>
+    <string name="scan_label_full">Full Scan</string>
+    <string name="scan_label_custom">Custom SKU Scan</string>
+    <string name="progress_title">Scanning Google One</string>
+    <string name="progress_connecting">Connecting to Google Play Billing...\nAccount: %1$s</string>
+    <string name="progress_body">%1$s\nBatches: %2$d / %3$d\nSKUs checked: %4$d / %5$d\nOffers found: %6$d\nAccount: %7$s</string>
+    <string name="action_stop">Stop</string>
+    <string name="status_scan_stopped">Scan stopped early</string>
+    <string name="status_partial_failure">%1$d batch(es) failed; showing %2$d offers</string>
+    <string name="status_refreshing_offer">Refreshing offer before opening checkout...</string>
+    <string name="status_reconnecting">Reconnecting to Google Play Billing...</string>
+    <string name="status_querying_subs">Querying active subscriptions...</string>
     <string name="status_purchase_callback">Play billing callback code: %1$d</string>
-    <string name="status_copied">Offer details copied</string>
+    <string name="status_copied">Copied to clipboard</string>
     <string name="status_invalid_sku">Enter one or more valid SKU IDs</string>
     <string name="status_filter_empty">No matching offers in that category on this account</string>
     <string name="status_account_saved">Billing account set to: %1$s</string>
     <string name="status_account_list_empty">Google One cannot see any Google accounts on this device.</string>
     <string name="error_connect_failed">Billing connection failed (%1$d): %2$s</string>
-    <string name="error_disconnected">Play Billing disconnected. Query again before opening checkout.</string>
-    <string name="error_init_failed">Billing client init failed: %1$s</string>
+    <string name="error_disconnected">Play Billing disconnected. Please try again.</string>
     <string name="error_query_failed">Offer query failed (%1$d): %2$s</string>
+    <string name="error_query_timeout">Play Billing timed out before returning offers. Check your network and Play Store account.</string>
     <string name="error_query_exception">Offer query threw %1$s</string>
+    <string name="error_offer_unavailable">Offer is no longer returned by Google Play on this account.</string>
     <string name="error_checkout_failed">Checkout launch failed (%1$d): %2$s</string>
     <string name="error_checkout_exception">Checkout launch threw %1$s</string>
+    <string name="error_subs_failed">Active subscription query failed (%1$d): %2$s</string>
     <string name="offer_row">%1$s | %2$s | %3$s</string>
     <string name="dialog_offers_title">Google One Offers</string>
     <string name="dialog_ultra_trials_count">Ultra Free Trials (%1$d of %2$d)</string>
@@ -31,7 +54,11 @@
     <string name="filter_free_trials">All Free Trials (%1$d)</string>
     <string name="filter_trials_and_promos">All Trials &amp; Intro Promos (%1$d)</string>
     <string name="filter_all_offers">All Returned Offers (%1$d)</string>
-    <string name="dialog_offers_empty">Play Billing returned no offers for the tracked Google One SKUs.\n\nActive account: %1$s</string>
+    <string name="dialog_offers_empty">Play Billing returned no offers for the queried Google One SKUs.\n\nActive account: %1$s\n\nTip: If you have multiple Google accounts, tap Account to select the right one.</string>
+    <string name="dialog_error_title">Billing Query Error</string>
+    <string name="dialog_subs_title">Active Subscriptions</string>
+    <string name="dialog_subs_empty">No active Google One Play Billing subscriptions were returned for %1$s.</string>
+    <string name="dialog_diagnostics_title">OnePeek Diagnostics</string>
     <string name="dialog_account_title">Account for Offers &amp; Checkout</string>
     <string name="account_auto_detected">Auto: follow Google One (%1$s)</string>
     <string name="account_auto_pending">Auto: follow Google One (not detected yet)</string>
@@ -73,7 +100,7 @@
     <string name="phase_line">%1$d. %2$s / %3$s%4$s</string>
     <string name="detail_disclaimer">\n\nListing an offer here does not guarantee eligibility. Google Play decides eligibility, currency, and renewal terms on the checkout sheet.</string>
     <string name="confirm_title">Verify account before continuing</string>
-    <string name="confirm_message">The active Google Play billing account may differ from the account shown in Google One.\n\nDouble-check the signed-in account, trial or promo price, renewal rate, and first charge date on Google Play before confirming. Some promotional offers disappear once opened even if canceled.</string>
+    <string name="confirm_message">Account: %1$s\nSKU: %2$s\n\n%3$s\n\nDouble-check the signed-in account, trial or promo price, renewal rate, and first charge date on Google Play before confirming.</string>
     <string name="action_ok">OK</string>
     <string name="action_close">Close</string>
     <string name="action_back">Back</string>
@@ -86,4 +113,5 @@
     <string name="action_query">Query</string>
     <string name="action_filter">Filter</string>
     <string name="action_account">Account</string>
+    <string name="action_diagnostics">Diagnostics</string>
 </resources>
