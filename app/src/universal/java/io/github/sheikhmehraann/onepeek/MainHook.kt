@@ -12,7 +12,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
-class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
+class MainHook :
+    IXposedHookZygoteInit,
+    IXposedHookLoadPackage {
     private val installed = AtomicBoolean(false)
 
     override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam) {
