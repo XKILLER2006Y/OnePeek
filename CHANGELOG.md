@@ -2,6 +2,21 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.6.0-beta.1] - 2026-11-29
+
+Multi-account Play Billing `accountName` binding, compound ISO-8601 duration parsing (`P52W1D`, `P26W2D`, `P13W1D`, `P8W6D`, `P4W3D`), and expanded 231-SKU live-observed catalog.
+
+### Added
+
+- Multi-account binding via `AccountHint` and protective hook `onepeek.bundle.account` on `android.os.BaseBundle.putString`: passively observes the active `accountName` written by Google One's Billing `9.2.0` (`Lhdf;->i`) and attaches it to OnePeek's Billing `5.2.1` request bundles (`playBillingLibraryVersion == "5.2.1"`), fixing multi-account mismatch on offer queries and Play checkout.
+- Account picker (`Account` action inside `Filter` and empty-results dialogs) supporting `Auto: follow Google One` or manual selection from visible Google accounts (`AccountManager`), immediately re-querying offers on switch, showing the active account in Offer Breakdown, and masking addresses (`a***@gmail.com`) in logs and exported scan reports.
+- `AccountHintTest` JUnit 4 suite covering email sanitization, log masking, priority rules, and Billing `5.2.1` bundle version filtering.
+
+### Changed
+
+- Upgraded `OfferPricing.parsePeriodDays` and `formatScaledPeriod` to parse compound ISO-8601 durations returned by Play Billing for Google One EFT trials (`P52W1D`, `P26W2D`, `P13W1D`, `P8W6D`, `P4W3D`), fixing duration ranking and intro math.
+- Expanded `SkuCatalog` to 231 unique SKUs (69 Ultra 5x/20x including `g1.20tb.v2`, `g1.30tb.v2`, promoted `g1.ai.pro`, and Ultra intro-promo SKUs; 64 AI Pro/Plus/Student including `g1.play.2tb.ai`, `g1.play.2tb.ai.student`, `g1.play.helium.student`, and `g1.2tb.ai.{18,15,4,2}months_eft`; 84 Core Storage/EFT/annual/intro SKUs including `1year_eft` and `annual.*_eft`; and 14 Add-On/Bundle SKUs including `g1.youtube_premium_lite_add_on`).
+
 ## [0.5.1-beta.1] - 2026-11-28
 
 Regional Play Store billing currency diagnostics informed by a full 251-region Google One server pricing audit (171 recognized markets across 63 billing currencies).

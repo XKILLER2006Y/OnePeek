@@ -7,20 +7,27 @@ import org.junit.Test
 
 class OfferPricingTest {
     @Test
-    fun parsesStandardIsoPeriods() {
+    fun parsesStandardAndCompoundIsoPeriods() {
         assertEquals(7, OfferPricing.parsePeriodDays("P7D"))
         assertEquals(14, OfferPricing.parsePeriodDays("P2W"))
         assertEquals(30, OfferPricing.parsePeriodDays("P1M"))
+        assertEquals(31, OfferPricing.parsePeriodDays("P4W3D"))
+        assertEquals(62, OfferPricing.parsePeriodDays("P8W6D"))
         assertEquals(90, OfferPricing.parsePeriodDays("P3M"))
+        assertEquals(92, OfferPricing.parsePeriodDays("P13W1D"))
         assertEquals(180, OfferPricing.parsePeriodDays("P6M"))
+        assertEquals(184, OfferPricing.parsePeriodDays("P26W2D"))
         assertEquals(360, OfferPricing.parsePeriodDays("P12M"))
         assertEquals(365, OfferPricing.parsePeriodDays("P1Y"))
+        assertEquals(365, OfferPricing.parsePeriodDays("P52W1D"))
     }
 
     @Test
     fun rejectsMalformedOrZeroPeriods() {
         assertEquals(0, OfferPricing.parsePeriodDays(""))
+        assertEquals(0, OfferPricing.parsePeriodDays("P"))
         assertEquals(0, OfferPricing.parsePeriodDays("P0M"))
+        assertEquals(0, OfferPricing.parsePeriodDays("P0W0D"))
         assertEquals(0, OfferPricing.parsePeriodDays("P1H"))
         assertEquals(0, OfferPricing.parsePeriodDays("invalid"))
     }

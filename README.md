@@ -20,26 +20,28 @@ OnePeek adds a floating `Offers` button inside Google One that scans Google Play
 ├── app/src/
 │   ├── main/
 │   │   ├── java/io/github/sheikhmehraann/onepeek/
-│   │   │   ├── MainHook.kt         # libxposed API 102 hooks, Activity filtering, dual-direction SKU capture
-│   │   │   ├── BillingSession.kt   # Multi-batch Billing 5.2.1 scan, 5-mode filter, dialogs, checkout
-│   │   │   ├── SkuCatalog.kt       # 146-SKU categorized catalog, Ultra 5x/20x tiers, live & custom SKUs
-│   │   │   ├── OfferPricing.kt     # OfferKind classifier, EFT matcher, promo math, raw JSON meta parser
+│   │   │   ├── MainHook.kt         # libxposed API 102 hooks, Activity filtering, live SKU & account hooks
+│   │   │   ├── AccountHint.kt      # Multi-account Play Billing accountName observer & selector
+│   │   │   ├── BillingSession.kt   # Multi-batch Billing 5.2.1 scan, 5-mode filter, account picker, checkout
+│   │   │   ├── SkuCatalog.kt       # 231-SKU categorized catalog, Ultra 5x/20x tiers, live & custom SKUs
+│   │   │   ├── OfferPricing.kt     # Compound ISO-8601 parser, OfferKind, EFT matcher, promo math, raw JSON meta
 │   │   │   └── ModuleResources.kt  # Cross-process module string resolver via ApplicationInfo
 │   │   ├── res/                    # Vector launcher icon and English strings
 │   │   └── resources/META-INF/xposed/
-│   └── test/                   # JUnit 4 tests for OfferPricing and SkuCatalog
-├── docs/architecture.md        # Hook surface, longitudinal Google One analysis, Billing 5.2.1 notes
+│   └── test/                   # JUnit 4 tests for AccountHint, OfferPricing, and SkuCatalog
+├── docs/architecture.md        # Hook surface, multi-account binding, Google One analysis, Billing 5.2.1 notes
 ├── CHANGELOG.md
 └── LICENSE
 ```
 
 ## How Subscription and Trial Discovery Works
 
-Google Play Billing has no "list all SKUs" RPC; Google One fetches plan SKUs dynamically from Google's servers and exchanges them with Google Play through `Bundle` lists. OnePeek covers known, Ultra 5x/20x, annual, and newly introduced subscriptions through three layers:
+Google Play Billing has no "list all SKUs" RPC; Google One fetches plan SKUs dynamically from Google's servers and exchanges them with Google Play through `Bundle` lists. OnePeek covers known, Ultra 5x/20x, annual, student, and newly introduced subscriptions through three layers plus multi-account binding:
 
-1. **Built-in 146-SKU categorized catalog:** Queries 56 Google AI Ultra 5x (20 TB) and Ultra 20x (30 TB) SKUs (`g1.play.20tb`, `g1.play.ai.pro`, `g1.30tb`, `g1.20tb`, `g1.ai.ultra`, `.annual`, `.subs_variant`, duration-scoped `g1.play.*`, EFT, and 50% acquisition promos), 37 AI Pro/Plus/Student SKUs (including `400gb` and `.annual`), 40 Core Storage and EFT SKUs (`30GB` through `10TB`, `helium`, `.annual`), and 13 Add-On/Bundle SKUs (YouTube Premium, Home/Nest including `g1.home_premium_advanced`, Health/Fitbit, Play Pass) across independent 18-SKU Play Billing batches.
-2. **Dual-direction passive live SKU capture:** Hooks `android.os.Bundle.putStringArrayList` (`ITEM_ID_LIST` and `SKU_SERIALIZED_DOCID_LIST`) and `android.os.Bundle.getStringArrayList` (`DETAILS_LIST` and `UNFETCHED_PRODUCT_LIST`) inside Google One to passively record any new server-pushed SKUs (such as Black Friday, early-access, or regional plans) as you browse Google One's own plans pages, prioritizing them at the front of subsequent scans without touching obfuscated app classes.
-3. **Custom SKU lookup:** Includes an inline `Add SKU` action inside the offer dialog accepting raw SKUs or full `subs:com.google.android.apps.subscriptions.red:<sku>` doc IDs on demand.
+1. **Built-in 231-SKU categorized catalog:** Queries 69 Google AI Ultra 5x (20 TB) and Ultra 20x (30 TB) SKUs (`g1.play.20tb`, `g1.play.ai.pro`, `g1.ai.pro`, `g1.20tb.v2`, `g1.30tb`, `g1.20tb`, `g1.ai.ultra`, `.annual`, `.subs_variant`, EFT, and acquisition promos), 64 AI Pro/Plus/Student SKUs (`g1.2tb.ai.subs_variant`, `g1.play.2tb.ai`, `g1.play.2tb.ai.student`, `g1.play.helium.student`, `18months_eft`..`1month_eft`, `400gb`), 84 Core Storage/EFT/annual SKUs (`30GB` through `10TB`, `1year_eft`, `annual.*_eft`), and 14 Add-On/Bundle SKUs (YouTube Premium Individual/Family/Lite, Home/Nest, Health/Fitbit, Play Pass) across independent 18-SKU Play Billing batches.
+2. **Dual-direction passive live SKU capture:** Hooks `android.os.Bundle.putStringArrayList` (`ITEM_ID_LIST` and `SKU_SERIALIZED_DOCID_LIST`) and `android.os.Bundle.getStringArrayList` (`DETAILS_LIST` and `UNFETCHED_PRODUCT_LIST`) inside Google One to passively record any new server-pushed or transition SKUs as you browse Google One's own plans pages, prioritizing them at the front of subsequent scans without touching obfuscated app classes.
+3. **Multi-account Play Billing binding:** Hooks `android.os.BaseBundle.putString` to observe the active `accountName` Google One sends to Google Play and attaches it to OnePeek's Billing `5.2.1` requests (`playBillingLibraryVersion == "5.2.1"`). Use `Filter -> Account` to follow Google One automatically or pick any Google account on the device and immediately re-scan.
+4. **Custom SKU lookup:** Includes an inline `Add SKU` action inside the offer dialog accepting raw SKUs or full `subs:com.google.android.apps.subscriptions.red:<sku>` doc IDs on demand.
 
 Every returned offer is classified into `FREE_TRIAL` (with `EFT` tagging and multi-phase `Free -> Intro -> Recurring` display), `INTRO_PROMO` (with normalized daily-rate discount percentage), or `BASE_PLAN`, badged by Ultra sub-tier (`[ULTRA 20x]`, `[ULTRA 5x]`, `[ULTRA]`), and enriched in Offer Breakdown with billing currency (`priceCurrencyCode`), `installmentPlanDetails`, and `serializedDocid` parsed from Play Billing's raw JSON response. The offer list shows the active Play Store billing currency in its title, opens directly into `Ultra Free Trials` when Google Play returns `$0` Ultra trials to the account (falling back cleanly to `All Free Trials`, `All Trials & Intro Promos`, `All Ultra Plans & Promos`, or `All Returned Offers`), and includes a one-tap `Copy Report` export in `Filter`.
 
@@ -70,7 +72,7 @@ Optional environment variables for release signing:
 ## Release Process
 
 - Pushing to `main` or opening a pull request triggers **CI** (Spotless check, unit tests, debug/release APK build, `apksigner` validation).
-- Pushing a pre-release tag such as `v0.5.1-beta.1` triggers **Release** and publishes a GitHub Pre-Release with signed release and debug APKs plus `SHA256SUMS.txt`.
+- Pushing a pre-release tag such as `v0.6.0-beta.1` triggers **Release** and publishes a GitHub Pre-Release with signed release and debug APKs plus `SHA256SUMS.txt`.
 - Pushing a clean semver tag such as `v1.0.0` publishes a stable GitHub Release.
 - Set repository secrets `SIGNING_KEYSTORE_BASE64`, `ONEPEEK_STORE_PASSWORD`, `ONEPEEK_KEY_ALIAS`, and `ONEPEEK_KEY_PASSWORD` to keep a fixed release signing key across builds; otherwise CI generates an ephemeral RSA-2048 keystore.
 

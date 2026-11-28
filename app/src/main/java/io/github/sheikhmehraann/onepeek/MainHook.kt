@@ -3,6 +3,7 @@ package io.github.sheikhmehraann.onepeek
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.BaseBundle
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
@@ -84,6 +85,27 @@ class MainHook : XposedModule() {
                     }
                     result
                 }
+
+            // Observe Google One's active accountName and attach it to OnePeek's Billing 5.2.1 requests.
+            try {
+                hook(BaseBundle::class.java.getDeclaredMethod("putString", String::class.java, String::class.java))
+                    .setId("onepeek.bundle.account")
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        val result = chain.proceed(args.toTypedArray())
+                        if (args.size >= 2) {
+                            AccountHint.onBundlePutString(
+                                chain.thisObject as? Bundle,
+                                args[0] as? String,
+                                args[1] as? String,
+                            )
+                        }
+                        result
+                    }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Account hint hook unavailable; Play Store will choose default account", t)
+            }
 
             Log.i(TAG, "Google One hooks installed")
         } catch (t: Throwable) {

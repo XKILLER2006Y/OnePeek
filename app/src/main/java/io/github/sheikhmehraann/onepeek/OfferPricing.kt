@@ -33,7 +33,7 @@ internal data class OfferPhase(
 }
 
 internal object OfferPricing {
-    private val periodRegex = Regex("^P(\\d+)([DWMY])$")
+    private val periodRegex = Regex("^P(?:(\\d+)Y)?(?:(\\d+)M)?(?:(\\d+)W)?(?:(\\d+)D)?$")
     private val eftRegex = Regex(".*eft.*", RegexOption.IGNORE_CASE)
     private val docIdRegex = Regex("\"serializedDocid\"\\s*:\\s*\"([^\"]+)\"")
     private val commitRegex = Regex("\"commitmentPaymentsCount\"\\s*:\\s*(\\d+)")
@@ -83,17 +83,15 @@ internal object OfferPricing {
     }
 
     fun parsePeriodDays(period: String): Int {
-        val match = periodRegex.matchEntire(period.trim()) ?: return 0
-        val count = match.groupValues[1].toIntOrNull() ?: return 0
-        if (count <= 0) return 0
-        val factor = when (match.groupValues[2]) {
-            "D" -> 1
-            "W" -> 7
-            "M" -> 30
-            "Y" -> 365
-            else -> 0
-        }
-        return count * factor
+        val trimmed = period.trim()
+        if (trimmed.length < 2) return 0
+        val match = periodRegex.matchEntire(trimmed) ?: return 0
+        val years = match.groupValues[1].toIntOrNull() ?: 0
+        val months = match.groupValues[2].toIntOrNull() ?: 0
+        val weeks = match.groupValues[3].toIntOrNull() ?: 0
+        val days = match.groupValues[4].toIntOrNull() ?: 0
+        val total = years * 365 + months * 30 + weeks * 7 + days
+        return if (total > 0) total else 0
     }
 
     fun formatFreeIntroLabel(phases: List<OfferPhase>, eft: Boolean = false): String {
@@ -200,10 +198,19 @@ internal object OfferPricing {
     }
 
     private fun formatScaledPeriod(period: String, cycles: Int): String {
-        val match = periodRegex.matchEntire(period.trim()) ?: return period
-        val count = match.groupValues[1].toIntOrNull() ?: return period
-        val unit = match.groupValues[2]
-        val total = count * (if (cycles > 0) cycles else 1)
-        return "$total$unit"
+        val trimmed = period.trim()
+        val match = periodRegex.matchEntire(trimmed) ?: return period
+        val mult = if (cycles > 0) cycles else 1
+        val units = listOf("Y", "M", "W", "D")
+        val parts = buildString {
+            for (index in units.indices) {
+                val value = match.groupValues[index + 1].toIntOrNull() ?: 0
+                if (value > 0) {
+                    append(value * mult)
+                    append(units[index])
+                }
+            }
+        }
+        return parts.ifEmpty { period }
     }
 }

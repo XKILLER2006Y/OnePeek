@@ -92,6 +92,7 @@ internal class BillingSession(activity: Activity) {
     fun query() {
         if (closed) return
         val activity = activityRef.get() ?: return
+        AccountHint.load(activity.applicationContext)
         requestId += 1
         val currentId = requestId
         client?.endConnection()
@@ -252,11 +253,14 @@ internal class BillingSession(activity: Activity) {
         if (allOffers.isEmpty()) {
             AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.dialog_offers_title))
-                .setMessage(text(activity, R.string.dialog_offers_empty))
+                .setMessage(text(activity, R.string.dialog_offers_empty, accountSummary(activity)))
+                .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) showAccountPicker(activity, id, allOffers, mode)
+                }
                 .setNeutralButton(text(activity, R.string.action_add_sku)) { _, _ ->
                     if (isCurrent(id)) showCustomSkuDialog(activity, id)
                 }
-                .setPositiveButton(text(activity, R.string.action_ok), null)
+                .setNegativeButton(text(activity, R.string.action_ok), null)
                 .show()
             return
         }
@@ -329,6 +333,9 @@ internal class BillingSession(activity: Activity) {
                     }
                 }
             }
+            .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                if (isCurrent(id)) showAccountPicker(activity, id, allOffers, current)
+            }
             .setNeutralButton(text(activity, R.string.action_copy_report)) { _, _ ->
                 if (isCurrent(id)) {
                     copyToClipboard(activity, formatScanReport(activity, allOffers))
@@ -340,13 +347,51 @@ internal class BillingSession(activity: Activity) {
             .show()
     }
 
+    private fun accountSummary(activity: Activity): String {
+        AccountHint.selectedAccount?.let { return it }
+        val observed = AccountHint.observedAccount
+            ?: return text(activity, R.string.account_auto_pending_short)
+        return text(activity, R.string.account_auto_short, observed)
+    }
+
+    private fun showAccountPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>, mode: FilterMode) {
+        val accounts = AccountHint.googleAccounts(activity)
+        val observed = AccountHint.observedAccount
+        val autoLabel = if (observed != null) {
+            text(activity, R.string.account_auto_detected, observed)
+        } else {
+            text(activity, R.string.account_auto_pending)
+        }
+        val entries = (listOf(autoLabel) + accounts).toTypedArray()
+        val selected = AccountHint.selectedAccount
+        val checked = if (selected == null) 0 else accounts.indexOf(selected).let { if (it < 0) 0 else it + 1 }
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.dialog_account_title))
+            .setSingleChoiceItems(entries, checked) { dialog, index ->
+                dialog.dismiss()
+                if (!isCurrent(id)) return@setSingleChoiceItems
+                AccountHint.select(activity, if (index == 0) null else accounts[index - 1])
+                toastShort(R.string.status_account_saved, accountSummary(activity))
+                query()
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel)) { _, _ ->
+                if (isCurrent(id) && allOffers.isNotEmpty()) showOfferList(activity, id, allOffers, mode)
+            }
+            .show()
+        if (accounts.isEmpty()) {
+            Toast.makeText(activity, text(activity, R.string.status_account_list_empty), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun formatScanReport(activity: Activity, allOffers: List<OfferEntry>): String = buildString {
         val ultraFree = allOffers.filter { it.isUltra && it.isFreeIntro }
         val ultraPromos = allOffers.filter { it.isUltra && it.kind == OfferKind.INTRO_PROMO }
         val ultraAll = allOffers.filter { it.isUltra }
         val allTrials = allOffers.filter { it.isFreeIntro }
         val currencies = allOffers.mapNotNull { it.currencyCode.takeIf(String::isNotEmpty) }.distinct().joinToString(", ").ifEmpty { "Unknown" }
+        val maskedAccount = AccountHint.effectiveAccount?.let(AccountHint::mask) ?: "Auto (Play default)"
         append("OnePeek Scan Report\n")
+        append("Account: $maskedAccount\n")
         append("Billing currency: $currencies\n")
         append("Scanned SKUs: ${SkuCatalog.allSkus().size} (Ultra: ${SkuCatalog.ultraSkus.size}, Live captured: ${SkuCatalog.observedCount()})\n")
         append("Returned offers: ${allOffers.size} | Ultra free trials: ${ultraFree.size} | Ultra intro promos: ${ultraPromos.size} | Total Ultra: ${ultraAll.size} | All free trials: ${allTrials.size}\n")
@@ -450,6 +495,7 @@ internal class BillingSession(activity: Activity) {
     }
 
     private fun formatOfferSummary(activity: Activity, offer: OfferEntry): String = buildString {
+        append(text(activity, R.string.detail_account, accountSummary(activity)))
         append(text(activity, R.string.detail_category, categoryLabel(activity, offer)))
         append(text(activity, R.string.detail_kind, kindLabel(activity, offer)))
         append(text(activity, R.string.detail_product, offer.product.productId))
