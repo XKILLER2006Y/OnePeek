@@ -2,6 +2,22 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.7.1-beta.1] - 2026-11-29
+
+Pre-checkout active subscription conflict detection, official Play Billing `SubscriptionUpdateParams` replacement flow, Google One `1.336` Billing `9.2.0` local callback interop, and post-purchase account state sync.
+
+### Added
+
+- Pure-Kotlin `SubscriptionRecord` and `SubscriptionPolicy` with `SubscriptionPolicyTest` JUnit 4 coverage for identifying active or pending Google One plan conflicts and verifying acknowledged replaceable subscriptions before checkout.
+- Pre-checkout conflict guard and official `BillingFlowParams.SubscriptionUpdateParams` replacement flow (`IMMEDIATE_WITH_TIME_PRORATION`, `IMMEDIATE_AND_CHARGE_PRORATED_PRICE`, `IMMEDIATE_AND_CHARGE_FULL_PRICE`, `IMMEDIATE_WITHOUT_PRORATION`, `DEFERRED`): detects when an active Google One subscription already exists on the account, warns that opening a duplicate subscription can trigger a `0.00` revocation/refund, lets the user choose a replacement proration mode or jump to Google Play Subscriptions, and re-verifies the existing purchase token immediately before launch.
+- Richer **Active Subscriptions** details showing Google Play order IDs (`SOP.xxxx`), purchase timestamps, acknowledgment and renewal state, plus a direct `Play Subscriptions` shortcut.
+
+### Fixed
+
+- Added a read-only local `BroadcastReceiver` for `com.android.vending.billing.LOCAL_BROADCAST_PURCHASES_UPDATED` (with `RECEIVER_NOT_EXPORTED` on Android 13+) so Play Billing `5.2.1` inside Google One `1.336` (Billing `9.2.0` `ProxyBillingActivity`) reliably receives local cancel and error callback codes.
+- Added expedited `ContentResolver.requestSync` for `com.google.android.gms.auth.accountstate` after `BillingResponseCode.OK` purchase callbacks, matching Google One `1.336`'s own post-purchase `StoragePurchaseFragment` behavior without altering server-side eligibility checks.
+- Clarified in the pre-checkout confirmation notice that Google One validates promotional and EFT eligibility server-side after checkout and may revoke ineligible or conflicting orders with a `0.00` refund.
+
 ## [0.7.0-beta.1] - 2026-11-29
 
 Universal Xposed API 82/93 compatibility flavor, paced retry-and-timeout Play Billing scanner, Hide My Applist / LSPatch resilient string loading, edge-to-edge button placement for Google One `1.336` (`targetSdk 37`), and built-in diagnostics.

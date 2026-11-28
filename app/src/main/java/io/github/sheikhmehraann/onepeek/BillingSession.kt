@@ -1,11 +1,19 @@
 package io.github.sheikhmehraann.onepeek
 
+import android.accounts.Account
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -23,6 +31,9 @@ import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class BillingSession(activity: Activity) {
@@ -31,12 +42,22 @@ internal class BillingSession(activity: Activity) {
     private var client: BillingClient? = null
     private var progressDialog: AlertDialog? = null
     private var lastScanStats: ScanStats? = null
+    private var localBillingReceiver: BroadcastReceiver? = null
+    private var receiverContext: Context? = null
 
     @Volatile
     private var requestId = 0
 
     @Volatile
     private var closed = false
+
+    @Volatile
+    private var awaitingCheckoutCallback = false
+
+    private data class ReplacementRequest(
+        val oldSubscription: SubscriptionRecord,
+        val prorationMode: Int,
+    )
 
     private enum class FilterMode {
         ULTRA_FREE_TRIALS,
@@ -508,7 +529,7 @@ internal class BillingSession(activity: Activity) {
 
     private fun showSubscriptionsDialog(id: Int, purchases: List<Purchase>) {
         onUi(id) { activity ->
-            val relevant = purchases.filter { it.packageName == OverlayController.GOOGLE_ONE_PACKAGE }
+            val relevant = purchases.map(::toRecord).filter { it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE }
             if (relevant.isEmpty()) {
                 AlertDialog.Builder(activity)
                     .setTitle(text(activity, R.string.dialog_subs_title))
@@ -516,18 +537,31 @@ internal class BillingSession(activity: Activity) {
                     .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
                         if (isCurrent(id)) showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false)
                     }
+                    .setNeutralButton(text(activity, R.string.action_manage_play)) { _, _ ->
+                        openPlaySubscriptions(activity)
+                    }
                     .setNegativeButton(text(activity, R.string.action_ok), null)
                     .show()
                 return@onUi
             }
             val summary = buildString {
                 append("Account: ${accountSummary(activity)}\n\n")
-                for (purchase in relevant) {
-                    val state = if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) "Purchased" else "Pending"
-                    val renew = if (purchase.isAutoRenewing) "Auto-renewing" else "Canceled / not renewing"
-                    val ack = if (purchase.isAcknowledged) "Acknowledged" else "Unacknowledged"
-                    append("- ${purchase.products.joinToString(", ")}\n")
+                for (record in relevant) {
+                    val state = when {
+                        record.isPurchased -> "Purchased"
+                        record.isPending -> "Pending"
+                        else -> "Unspecified"
+                    }
+                    val renew = if (record.isAutoRenewing) "Auto-renewing" else "Canceled / not renewing"
+                    val ack = if (record.isAcknowledged) "Acknowledged" else "Unacknowledged"
+                    append("- ${record.products.joinToString(", ")}\n")
+                    if (record.orderId.isNotBlank()) {
+                        append("  Order: ${record.orderId}\n")
+                    }
                     append("  $state | $renew | $ack\n")
+                    if (record.purchaseTime > 0L) {
+                        append("  Purchased: ${formatTimestamp(record.purchaseTime)}\n")
+                    }
                 }
             }
             AlertDialog.Builder(activity)
@@ -535,6 +569,9 @@ internal class BillingSession(activity: Activity) {
                 .setMessage(summary.trimEnd())
                 .setPositiveButton(text(activity, R.string.action_copy)) { _, _ ->
                     copyToClipboard(activity, summary)
+                }
+                .setNeutralButton(text(activity, R.string.action_manage_play)) { _, _ ->
+                    openPlaySubscriptions(activity)
                 }
                 .setNegativeButton(text(activity, R.string.action_close), null)
                 .show()
@@ -562,9 +599,7 @@ internal class BillingSession(activity: Activity) {
             val billing = BillingClient.newBuilder(activity.applicationContext)
                 .setListener(
                     PurchasesUpdatedListener { result, _ ->
-                        if (isCurrent(id)) {
-                            toastShort(R.string.status_purchase_callback, result.responseCode)
-                        }
+                        handleCheckoutCallback(id, result.responseCode)
                     },
                 )
                 .enablePendingPurchases()
@@ -877,44 +912,235 @@ internal class BillingSession(activity: Activity) {
                 copyToClipboard(activity, summary)
             }
             .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
-                AlertDialog.Builder(activity)
-                    .setTitle(text(activity, R.string.confirm_title))
-                    .setMessage(
-                        text(
-                            activity,
-                            R.string.confirm_message,
-                            accountSummary(activity),
-                            offer.product.productId,
-                            formatPhases(activity, offer.phases),
-                        ),
-                    )
-                    .setNegativeButton(text(activity, R.string.action_cancel), null)
-                    .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
-                        refreshAndLaunchCheckout(activity, id, offer)
-                    }
-                    .show()
+                beginCheckoutFlow(activity, id, offer)
             }
             .show()
     }
 
-    private fun refreshAndLaunchCheckout(activity: Activity, id: Int, offer: OfferEntry) {
+    private fun beginCheckoutFlow(activity: Activity, id: Int, offer: OfferEntry) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        withReadyBilling(activity, id) { billing ->
+            queryGoogleOneRecords(billing, id) { ok, records ->
+                onUi(id) { currentActivity ->
+                    if (ok && SubscriptionPolicy.hasConflictForNewPurchase(records, offer.product.productId)) {
+                        showConflictDialog(currentActivity, id, offer, records)
+                    } else {
+                        showNewPurchaseConfirmation(currentActivity, id, offer)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showNewPurchaseConfirmation(activity: Activity, id: Int, offer: OfferEntry) {
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.confirm_title))
+            .setMessage(
+                text(
+                    activity,
+                    R.string.confirm_message,
+                    accountSummary(activity),
+                    offer.product.productId,
+                    formatPhases(activity, offer.phases),
+                ),
+            )
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+                refreshAndLaunchCheckout(activity, id, offer, replacement = null)
+            }
+            .show()
+    }
+
+    private fun showConflictDialog(
+        activity: Activity,
+        id: Int,
+        offer: OfferEntry,
+        records: List<SubscriptionRecord>,
+    ) {
+        val summary = records.joinToString("\n") { "- ${formatRecordLabel(it)}" }
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.conflict_title))
+            .setMessage(text(activity, R.string.conflict_message, summary))
+            .setPositiveButton(text(activity, R.string.action_replace_plan)) { _, _ ->
+                if (!isCurrent(id)) return@setPositiveButton
+                val replaceable = SubscriptionPolicy.findReplaceable(records)
+                when {
+                    replaceable.isEmpty() -> {
+                        AlertDialog.Builder(activity)
+                            .setTitle(text(activity, R.string.dialog_subs_title))
+                            .setMessage(text(activity, R.string.replace_none))
+                            .setNeutralButton(text(activity, R.string.action_manage_play)) { _, _ ->
+                                openPlaySubscriptions(activity)
+                            }
+                            .setNegativeButton(text(activity, R.string.action_ok), null)
+                            .show()
+                    }
+
+                    replaceable.size == 1 -> showReplacementModes(activity, id, offer, replaceable.first())
+
+                    else -> showReplacementCandidates(activity, id, offer, replaceable)
+                }
+            }
+            .setNeutralButton(text(activity, R.string.action_manage_play)) { _, _ ->
+                openPlaySubscriptions(activity)
+            }
+            .setNegativeButton(text(activity, R.string.action_new_anyway)) { _, _ ->
+                if (isCurrent(id)) showNewPurchaseConfirmation(activity, id, offer)
+            }
+            .show()
+    }
+
+    private fun showReplacementCandidates(
+        activity: Activity,
+        id: Int,
+        offer: OfferEntry,
+        candidates: List<SubscriptionRecord>,
+    ) {
+        val labels = candidates.map(::formatRecordLabel).toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.replace_choose_title))
+            .setItems(labels) { _, index ->
+                if (isCurrent(id)) showReplacementModes(activity, id, offer, candidates[index])
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun showReplacementModes(
+        activity: Activity,
+        id: Int,
+        offer: OfferEntry,
+        oldSub: SubscriptionRecord,
+    ) {
+        val modes = listOf(
+            BillingFlowParams.ProrationMode.IMMEDIATE_WITH_TIME_PRORATION to text(activity, R.string.mode_time_proration),
+            BillingFlowParams.ProrationMode.IMMEDIATE_AND_CHARGE_PRORATED_PRICE to text(activity, R.string.mode_charge_prorated),
+            BillingFlowParams.ProrationMode.IMMEDIATE_AND_CHARGE_FULL_PRICE to text(activity, R.string.mode_charge_full),
+            BillingFlowParams.ProrationMode.IMMEDIATE_WITHOUT_PRORATION to text(activity, R.string.mode_without_proration),
+            BillingFlowParams.ProrationMode.DEFERRED to text(activity, R.string.mode_deferred),
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.replace_mode_title))
+            .setItems(modes.map { it.second }.toTypedArray()) { _, index ->
+                if (isCurrent(id)) {
+                    val (modeCode, modeLabel) = modes[index]
+                    showReplacementConfirmation(activity, id, offer, oldSub, modeCode, modeLabel)
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun showReplacementConfirmation(
+        activity: Activity,
+        id: Int,
+        offer: OfferEntry,
+        oldSub: SubscriptionRecord,
+        prorationMode: Int,
+        modeLabel: String,
+    ) {
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.replace_confirm_title))
+            .setMessage(
+                text(
+                    activity,
+                    R.string.replace_confirm_message,
+                    accountSummary(activity),
+                    formatRecordLabel(oldSub),
+                    offer.product.productId,
+                    modeLabel,
+                    formatPhases(activity, offer.phases),
+                ),
+            )
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+                refreshAndLaunchCheckout(activity, id, offer, ReplacementRequest(oldSub, prorationMode))
+            }
+            .show()
+    }
+
+    private fun withReadyBilling(
+        activity: Activity,
+        id: Int,
+        onReady: (BillingClient) -> Unit,
+    ) {
         val existing = client
         if (existing != null && existing.isReady) {
-            refreshOfferAndLaunch(activity, existing, id, offer)
+            onReady(existing)
             return
         }
         toastShort(R.string.status_reconnecting)
         connectBilling(
             activity = activity,
             id = id,
-            onReady = { freshBilling ->
-                refreshOfferAndLaunch(activity, freshBilling, id, offer)
-            },
+            onReady = onReady,
             onConnectFailed = { code, message ->
                 showErrorDialog(id, text(activity, R.string.error_connect_failed, code, message))
             },
         )
+    }
+
+    private fun queryGoogleOneRecords(
+        billing: BillingClient,
+        id: Int,
+        onResult: (Boolean, List<SubscriptionRecord>) -> Unit,
+    ) {
+        val done = AtomicBoolean(false)
+        val watchdog = Runnable {
+            if (!done.compareAndSet(false, true)) return@Runnable
+            if (isCurrent(id)) onResult(false, emptyList())
+        }
+        uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
+        try {
+            val params = QueryPurchasesParams.newBuilder()
+                .setProductType(BillingClient.ProductType.SUBS)
+                .build()
+            billing.queryPurchasesAsync(params) { result, purchases ->
+                uiHandler.post {
+                    if (!done.compareAndSet(false, true)) return@post
+                    uiHandler.removeCallbacks(watchdog)
+                    if (!isCurrent(id)) return@post
+                    if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                        onResult(false, emptyList())
+                        return@post
+                    }
+                    val records = purchases.orEmpty()
+                        .map(::toRecord)
+                        .filter { it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE }
+                    onResult(true, records)
+                }
+            }
+        } catch (t: Throwable) {
+            if (done.compareAndSet(false, true)) {
+                uiHandler.removeCallbacks(watchdog)
+                Log.w(TAG, "Active subscription check threw", t)
+                if (isCurrent(id)) onResult(false, emptyList())
+            }
+        }
+    }
+
+    private fun refreshAndLaunchCheckout(
+        activity: Activity,
+        id: Int,
+        offer: OfferEntry,
+        replacement: ReplacementRequest?,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        withReadyBilling(activity, id) { billing ->
+            if (replacement == null) {
+                refreshOfferAndLaunch(activity, billing, id, offer, replacement = null)
+                return@withReadyBilling
+            }
+            queryGoogleOneRecords(billing, id) { ok, records ->
+                if (!isCurrent(id)) return@queryGoogleOneRecords
+                val stillValid = ok && records.any { SubscriptionPolicy.isSameSubscription(replacement.oldSubscription, it) }
+                if (!stillValid) {
+                    showErrorDialog(id, text(activity, R.string.replace_changed))
+                    return@queryGoogleOneRecords
+                }
+                refreshOfferAndLaunch(activity, billing, id, offer, replacement)
+            }
+        }
     }
 
     private fun refreshOfferAndLaunch(
@@ -922,13 +1148,14 @@ internal class BillingSession(activity: Activity) {
         billing: BillingClient,
         id: Int,
         offer: OfferEntry,
+        replacement: ReplacementRequest?,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         toastShort(R.string.status_refreshing_offer)
         val done = AtomicBoolean(false)
         val watchdog = Runnable {
             if (!done.compareAndSet(false, true)) return@Runnable
-            launchBillingFlowDirect(activity, billing, id, offer)
+            launchBillingFlowDirect(activity, billing, id, offer, replacement)
         }
         uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
 
@@ -948,7 +1175,7 @@ internal class BillingSession(activity: Activity) {
                         uiHandler.removeCallbacks(watchdog)
                         if (!isCurrent(id)) return@post
                         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                            launchBillingFlowDirect(activity, billing, id, offer)
+                            launchBillingFlowDirect(activity, billing, id, offer, replacement)
                             return@post
                         }
                         val freshProduct = details.orEmpty().firstOrNull { it.productId == offer.product.productId }
@@ -959,14 +1186,14 @@ internal class BillingSession(activity: Activity) {
                             showErrorDialog(id, text(activity, R.string.error_offer_unavailable))
                             return@post
                         }
-                        launchBillingFlowDirect(activity, billing, id, buildOfferEntry(freshProduct, freshOffer))
+                        launchBillingFlowDirect(activity, billing, id, buildOfferEntry(freshProduct, freshOffer), replacement)
                     }
                 },
             )
         } catch (t: Throwable) {
             if (done.compareAndSet(false, true)) {
                 uiHandler.removeCallbacks(watchdog)
-                launchBillingFlowDirect(activity, billing, id, offer)
+                launchBillingFlowDirect(activity, billing, id, offer, replacement)
             }
         }
     }
@@ -976,6 +1203,7 @@ internal class BillingSession(activity: Activity) {
         billing: BillingClient,
         id: Int,
         offer: OfferEntry,
+        replacement: ReplacementRequest?,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         if (!billing.isReady) {
@@ -987,17 +1215,27 @@ internal class BillingSession(activity: Activity) {
                 .setProductDetails(offer.product)
                 .setOfferToken(offer.details.offerToken)
                 .build()
-            val params = BillingFlowParams.newBuilder()
+            val paramsBuilder = BillingFlowParams.newBuilder()
                 .setProductDetailsParamsList(listOf(item))
-                .build()
-            val result = billing.launchBillingFlow(activity, params)
+            if (replacement != null) {
+                val updateParams = BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                    .setOldPurchaseToken(replacement.oldSubscription.purchaseToken)
+                    .setReplaceProrationMode(replacement.prorationMode)
+                    .build()
+                paramsBuilder.setSubscriptionUpdateParams(updateParams)
+            }
+            ensureLocalBillingReceiver(activity)
+            awaitingCheckoutCallback = true
+            val result = billing.launchBillingFlow(activity, paramsBuilder.build())
             if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                awaitingCheckoutCallback = false
                 showErrorDialog(
                     id,
                     text(activity, R.string.error_checkout_failed, result.responseCode, result.debugMessage),
                 )
             }
         } catch (t: Throwable) {
+            awaitingCheckoutCallback = false
             Log.e(TAG, "launchBillingFlow threw", t)
             showErrorDialog(id, text(activity, R.string.error_checkout_exception, t.javaClass.simpleName))
         }
@@ -1057,6 +1295,7 @@ internal class BillingSession(activity: Activity) {
 
     private fun startNewRequest(): Int {
         requestId += 1
+        awaitingCheckoutCallback = false
         dismissProgressDialog()
         return requestId
     }
@@ -1176,11 +1415,105 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
+    private fun toRecord(purchase: Purchase): SubscriptionRecord = SubscriptionRecord(
+        orderId = purchase.orderId.orEmpty(),
+        packageName = purchase.packageName,
+        products = purchase.products.toList(),
+        purchaseToken = purchase.purchaseToken,
+        purchaseState = purchase.purchaseState,
+        isAutoRenewing = purchase.isAutoRenewing,
+        isAcknowledged = purchase.isAcknowledged,
+        purchaseTime = purchase.purchaseTime,
+    )
+
+    private fun formatRecordLabel(record: SubscriptionRecord): String {
+        val skus = record.products.joinToString(", ").ifBlank { "Google One" }
+        val status = when {
+            record.isPending -> "Pending"
+            record.isAutoRenewing -> "Auto-renewing"
+            else -> "Not renewing"
+        }
+        return if (record.orderId.isNotBlank()) "$skus (${record.orderId}, $status)" else "$skus ($status)"
+    }
+
+    private fun formatTimestamp(millis: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(millis))
+
+    private fun openPlaySubscriptions(activity: Activity) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PLAY_SUBSCRIPTIONS_URL))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching {
+            activity.startActivity(intent)
+        }.onFailure {
+            Log.w(TAG, "Unable to open Play subscriptions page", it)
+        }
+    }
+
+    private fun handleCheckoutCallback(id: Int, responseCode: Int) {
+        if (!isCurrent(id)) return
+        awaitingCheckoutCallback = false
+        toastShort(R.string.status_purchase_callback, responseCode)
+        if (responseCode == BillingClient.BillingResponseCode.OK) {
+            requestAccountStateSync()
+        }
+    }
+
+    private fun requestAccountStateSync() {
+        val email = AccountHint.effectiveAccount ?: return
+        runCatching {
+            val extras = Bundle().apply {
+                putBoolean("expedited", true)
+            }
+            ContentResolver.requestSync(
+                Account(email, "com.google"),
+                ACCOUNT_STATE_AUTHORITY,
+                extras,
+            )
+        }.onFailure {
+            Log.w(TAG, "Account state sync request failed", it)
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun ensureLocalBillingReceiver(activity: Activity) {
+        if (localBillingReceiver != null) return
+        val appContext = activity.applicationContext
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (closed || !awaitingCheckoutCallback) return
+                if (intent == null || !intent.hasExtra(EXTRA_RESPONSE_CODE)) return
+                val code = intent.getIntExtra(EXTRA_RESPONSE_CODE, BillingClient.BillingResponseCode.ERROR)
+                handleCheckoutCallback(requestId, code)
+            }
+        }
+        val filter = IntentFilter(ACTION_LOCAL_PURCHASES_UPDATED)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(receiver, filter)
+            }
+            localBillingReceiver = receiver
+            receiverContext = appContext
+        }.onFailure {
+            Log.w(TAG, "Unable to register local billing callback receiver", it)
+        }
+    }
+
+    private fun unregisterLocalBillingReceiver() {
+        val receiver = localBillingReceiver ?: return
+        localBillingReceiver = null
+        val ctx = receiverContext
+        receiverContext = null
+        runCatching { ctx?.unregisterReceiver(receiver) }
+    }
+
     fun close() {
         closed = true
+        awaitingCheckoutCallback = false
         requestId += 1
         uiHandler.removeCallbacksAndMessages(null)
         dismissProgressDialog()
+        unregisterLocalBillingReceiver()
         client?.endConnection()
         client = null
         activityRef.clear()
@@ -1188,5 +1521,9 @@ internal class BillingSession(activity: Activity) {
 
     private companion object {
         const val TAG = "OnePeek"
+        const val ACTION_LOCAL_PURCHASES_UPDATED = "com.android.vending.billing.LOCAL_BROADCAST_PURCHASES_UPDATED"
+        const val EXTRA_RESPONSE_CODE = "RESPONSE_CODE"
+        const val ACCOUNT_STATE_AUTHORITY = "com.google.android.gms.auth.accountstate"
+        const val PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions"
     }
 }

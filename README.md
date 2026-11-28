@@ -23,17 +23,18 @@ OnePeek adds a floating `Offers` button inside Google One that opens a fast cont
 │   ├── main/
 │   │   ├── java/io/github/sheikhmehraann/onepeek/
 │   │   │   ├── OverlayController.kt  # Edge-to-edge Offers pill, activity filter, shared hook callbacks
-│   │   │   ├── BillingSession.kt     # Menu, paced batch scanner, live progress, subscriptions, diagnostics, checkout
-│   │   │   ├── BatchPolicy.kt        # Bounded concurrency, transient retry backoff, scan statistics
-│   │   │   ├── AccountHint.kt        # Multi-account Play Billing accountName observer & selector
-│   │   │   ├── SkuCatalog.kt         # 231-SKU catalog, Quick/Ultra/Full scan sets, live & custom SKUs
-│   │   │   ├── OfferPricing.kt       # Compound ISO-8601 parser, OfferKind, EFT matcher, promo math, raw JSON meta
-│   │   │   ├── HookDiagnostics.kt    # Runtime hook status, framework info, and shareable diagnostics report
-│   │   │   └── ModuleResources.kt    # PackageManager -> AssetManager -> built-in English fallback resolver
-│   │   └── res/                      # Vector launcher icon and English strings
-│   ├── universal/                    # Classic Xposed API 82/93 entry point (assets/xposed_init + xposedmodule)
-│   ├── api102/                       # Native libxposed API 102 entry point (META-INF/xposed/*)
-│   └── test/                         # JUnit 4 tests for AccountHint, BatchPolicy, HookDiagnostics, OfferPricing, SkuCatalog
+│   │   │   ├── BillingSession.kt       # Menu, paced scanner, conflict/replacement checkout, subscriptions, sync
+│   │   │   ├── BatchPolicy.kt          # Bounded concurrency, transient retry backoff, scan statistics
+│   │   │   ├── SubscriptionPolicy.kt   # Active Google One conflict detection and replacement eligibility checks
+│   │   │   ├── AccountHint.kt          # Multi-account Play Billing accountName observer & selector
+│   │   │   ├── SkuCatalog.kt           # 231-SKU catalog, Quick/Ultra/Full scan sets, live & custom SKUs
+│   │   │   ├── OfferPricing.kt         # Compound ISO-8601 parser, OfferKind, EFT matcher, promo math, raw JSON meta
+│   │   │   ├── HookDiagnostics.kt      # Runtime hook status, framework info, and shareable diagnostics report
+│   │   │   └── ModuleResources.kt      # PackageManager -> AssetManager -> built-in English fallback resolver
+│   │   └── res/                        # Vector launcher icon and English strings
+│   ├── universal/                      # Classic Xposed API 82/93 entry point (assets/xposed_init + xposedmodule)
+│   ├── api102/                         # Native libxposed API 102 entry point (META-INF/xposed/*)
+│   └── test/                           # JUnit 4 tests for AccountHint, BatchPolicy, HookDiagnostics, OfferPricing, SkuCatalog, SubscriptionPolicy
 ├── docs/architecture.md              # Flavor split, hook surface, billing engine, Google One 1.336 verification
 ├── CHANGELOG.md
 └── LICENSE
@@ -51,9 +52,13 @@ Google Play Billing has no "list all SKUs" RPC; Google One fetches plan SKUs dyn
    - **Add Custom SKU:** Query arbitrary SKUs or full `subs:com.google.android.apps.subscriptions.red:<sku>` doc IDs on demand.
 3. **Dual-direction passive live SKU capture:** Hooks `android.os.Bundle.putStringArrayList` (`ITEM_ID_LIST` and `SKU_SERIALIZED_DOCID_LIST`) and `android.os.Bundle.getStringArrayList` (`DETAILS_LIST` and `UNFETCHED_PRODUCT_LIST`) in isolated `try/catch` guards to record server-pushed SKUs without touching obfuscated Google One classes.
 4. **Multi-account Play Billing binding:** Hooks `android.os.BaseBundle.putString` to observe the active `accountName` Google One sends to Google Play and attaches it to OnePeek's Billing `5.2.1` requests (`playBillingLibraryVersion == "5.2.1"`). Switch accounts directly from the main menu or inside the Offer List.
-5. **Active subscriptions & built-in diagnostics:** Check current Google One Play Billing subscriptions (`queryPurchasesAsync`) or tap **Diagnostics & Last Report** (or long-press the `Offers` pill) to copy full hook health, framework API version, host version, account state, and last scan statistics.
+5. **Active subscriptions, conflict guard & built-in diagnostics:** Check current Google One Play Billing subscriptions (`queryPurchasesAsync`, including `SOP.xxxx` order IDs and purchase timestamps) or tap **Diagnostics & Last Report** (or long-press the `Offers` pill) to copy full hook health, framework API version, host version, account state, and last scan statistics.
 
-Every returned offer is classified into `FREE_TRIAL` (with `EFT` tagging and multi-phase `Free -> Intro -> Recurring` display), `INTRO_PROMO` (with normalized daily-rate discount percentage), or `BASE_PLAN`, badged by Ultra sub-tier (`[ULTRA 20x]`, `[ULTRA 5x]`, `[ULTRA]`), and enriched in Offer Breakdown with billing currency (`priceCurrencyCode`), `installmentPlanDetails`, and `serializedDocid`. Before launching official Play checkout, OnePeek automatically reconnects if needed and refreshes the offer token against Google Play.
+Every returned offer is classified into `FREE_TRIAL` (with `EFT` tagging and multi-phase `Free -> Intro -> Recurring` display), `INTRO_PROMO` (with normalized daily-rate discount percentage), or `BASE_PLAN`, badged by Ultra sub-tier (`[ULTRA 20x]`, `[ULTRA 5x]`, `[ULTRA]`), and enriched in Offer Breakdown with billing currency (`priceCurrencyCode`), `installmentPlanDetails`, and `serializedDocid`. Before launching official Play checkout, OnePeek checks for conflicting active Google One subscriptions (offering Google Play's official `SubscriptionUpdateParams` replacement flow with proration mode selection when an existing plan is present), reconnects if needed, and refreshes the offer token against Google Play.
+
+## Important Note on Post-Checkout `0.00` Refunds
+
+Google Play Billing `queryProductDetailsAsync` returns SKU definitions for promotional and Extended Free Trial (`*_eft`) offers before Google One runs full server-side account eligibility validation. Google One `1.336` does not use client-side `acknowledgePurchase()`; after checkout completes, Google One's backend validates account/EFT eligibility and single-plan constraints server-side and may revoke ineligible or conflicting orders with a `0.00` refund (or Google Payments / bank UPI Autopay may cancel the mandate). OnePeek does not bypass server-side eligibility checks; check order status (`Refunded` vs `Canceled`) in [Google Payments Activity](https://pay.google.com).
 
 ## Installation
 

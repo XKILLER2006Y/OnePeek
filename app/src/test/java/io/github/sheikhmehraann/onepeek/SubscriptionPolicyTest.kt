@@ -1,0 +1,78 @@
+package io.github.sheikhmehraann.onepeek
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SubscriptionPolicyTest {
+    private fun record(
+        orderId: String = "SOP.1111-2222-3333-44444",
+        packageName: String = SubscriptionPolicy.GOOGLE_ONE_PACKAGE,
+        products: List<String> = listOf("g1.2tb.ai.subs_variant"),
+        purchaseToken: String = "tok_active_1",
+        purchaseState: Int = SubscriptionRecord.STATE_PURCHASED,
+        isAutoRenewing: Boolean = true,
+        isAcknowledged: Boolean = true,
+        purchaseTime: Long = 1_700_000_000_000L,
+    ): SubscriptionRecord = SubscriptionRecord(
+        orderId = orderId,
+        packageName = packageName,
+        products = products,
+        purchaseToken = purchaseToken,
+        purchaseState = purchaseState,
+        isAutoRenewing = isAutoRenewing,
+        isAcknowledged = isAcknowledged,
+        purchaseTime = purchaseTime,
+    )
+
+    @Test
+    fun acceptsOnlyAcknowledgedPurchasedGoogleOneSubscriptionsForReplacement() {
+        assertTrue(SubscriptionPolicy.isReplaceable(record()))
+        assertFalse(SubscriptionPolicy.isReplaceable(record(isAcknowledged = false)))
+        assertFalse(SubscriptionPolicy.isReplaceable(record(purchaseState = SubscriptionRecord.STATE_PENDING)))
+        assertFalse(SubscriptionPolicy.isReplaceable(record(packageName = "com.example.other")))
+        assertFalse(SubscriptionPolicy.isReplaceable(record(purchaseToken = "")))
+        assertFalse(SubscriptionPolicy.isReplaceable(record(products = emptyList())))
+    }
+
+    @Test
+    fun detectsConflictsForActiveOrPendingGoogleOnePlans() {
+        val activeDifferent = listOf(record(products = listOf("g1.100gb")))
+        assertTrue(SubscriptionPolicy.hasConflictForNewPurchase(activeDifferent, "g1.5tb.ai.12months_eft"))
+
+        val canceledDifferent = listOf(record(products = listOf("g1.100gb"), isAutoRenewing = false))
+        assertTrue(SubscriptionPolicy.hasConflictForNewPurchase(canceledDifferent, "g1.5tb.ai.12months_eft"))
+
+        val canceledSame = listOf(record(products = listOf("g1.5tb.ai.12months_eft"), isAutoRenewing = false))
+        assertFalse(SubscriptionPolicy.hasConflictForNewPurchase(canceledSame, "g1.5tb.ai.12months_eft"))
+
+        val pendingSame = listOf(
+            record(
+                products = listOf("g1.5tb.ai.12months_eft"),
+                purchaseState = SubscriptionRecord.STATE_PENDING,
+                isAutoRenewing = true,
+                isAcknowledged = false,
+            ),
+        )
+        assertTrue(SubscriptionPolicy.hasConflictForNewPurchase(pendingSame, "g1.5tb.ai.12months_eft"))
+
+        val otherApp = listOf(record(packageName = "com.other.app"))
+        assertFalse(SubscriptionPolicy.hasConflictForNewPurchase(otherApp, "g1.5tb.ai.12months_eft"))
+    }
+
+    @Test
+    fun filtersReplaceableAndMatchesUnchangedSubscription() {
+        val valid = record(purchaseToken = "tok_1", products = listOf("g1.100gb"))
+        val pending = record(purchaseToken = "tok_2", purchaseState = SubscriptionRecord.STATE_PENDING)
+        val unack = record(purchaseToken = "tok_3", isAcknowledged = false)
+
+        val replaceable = SubscriptionPolicy.findReplaceable(listOf(valid, pending, unack))
+        assertEquals(listOf(valid), replaceable)
+
+        assertTrue(SubscriptionPolicy.isSameSubscription(valid, valid.copy(orderId = "SOP.9999")))
+        assertFalse(SubscriptionPolicy.isSameSubscription(valid, valid.copy(purchaseToken = "tok_changed")))
+        assertFalse(SubscriptionPolicy.isSameSubscription(valid, valid.copy(isAutoRenewing = false)))
+        assertFalse(SubscriptionPolicy.isSameSubscription(valid, valid.copy(products = listOf("g1.2tb"))))
+    }
+}
