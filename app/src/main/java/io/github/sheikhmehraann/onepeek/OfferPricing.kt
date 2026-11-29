@@ -8,6 +8,13 @@ internal enum class OfferKind {
     BASE_PLAN,
 }
 
+internal enum class OfferGate {
+    STANDARD,
+    EFT_PROMO,
+    STUDENT,
+    PROMO_TIER_5TB,
+}
+
 internal data class RawOfferMeta(
     val serializedDocId: String? = null,
     val commitmentPayments: Int = 0,
@@ -54,6 +61,31 @@ internal object OfferPricing {
         if (offerId != null && eftRegex.matches(offerId)) return true
         if (eftRegex.matches(basePlanId)) return true
         return offerTags.any { eftRegex.matches(it) }
+    }
+
+    fun classifyGate(
+        productId: String,
+        title: String,
+        offerId: String?,
+        basePlanId: String,
+        offerTags: List<String> = emptyList(),
+        kind: OfferKind = OfferKind.BASE_PLAN,
+    ): OfferGate {
+        val lowSku = productId.lowercase()
+        val lowTitle = title.lowercase()
+        val lowOffer = offerId.orEmpty().lowercase()
+        val lowBase = basePlanId.lowercase()
+        if ("student" in lowSku || "student" in lowOffer || "student" in lowBase || offerTags.any { "student" in it.lowercase() }) {
+            return OfferGate.STUDENT
+        }
+        val is5Tb = "5tb" in lowSku || "5 tb" in lowTitle
+        if (is5Tb && (kind != OfferKind.BASE_PLAN || ".ai" in lowSku || "ai pro" in lowTitle)) {
+            return OfferGate.PROMO_TIER_5TB
+        }
+        if (isEft(offerId, basePlanId, offerTags) || eftRegex.matches(productId)) {
+            return OfferGate.EFT_PROMO
+        }
+        return OfferGate.STANDARD
     }
 
     fun introDiscountPercent(phases: List<OfferPhase>): Int {

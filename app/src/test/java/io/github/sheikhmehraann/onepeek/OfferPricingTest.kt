@@ -134,4 +134,48 @@ class OfferPricingTest {
         assertEquals("USD", OfferPricing.detectCurrency(phases))
         assertEquals("", OfferPricing.detectCurrency(emptyList()))
     }
+
+    @Test
+    fun classifiesServerGatedPromoStudentAndStandardOffers() {
+        assertEquals(
+            OfferGate.STUDENT,
+            OfferPricing.classifyGate(
+                productId = "g1.play.2tb.ai.student",
+                title = "Google AI Pro (2 TB)",
+                offerId = "student-12month",
+                basePlanId = "monthly",
+                kind = OfferKind.FREE_TRIAL,
+            ),
+        )
+        assertEquals(
+            OfferGate.PROMO_TIER_5TB,
+            OfferPricing.classifyGate(
+                productId = "g1.5tb.ai.12months_eft",
+                title = "Google AI Pro (5 TB)",
+                offerId = "eft-12month",
+                basePlanId = "monthly",
+                kind = OfferKind.FREE_TRIAL,
+            ),
+        )
+        assertEquals(
+            OfferGate.EFT_PROMO,
+            OfferPricing.classifyGate(
+                productId = "g1.play.20tb",
+                title = "Google AI Ultra (20 TB)",
+                offerId = "eft-12month",
+                basePlanId = "monthly",
+                kind = OfferKind.FREE_TRIAL,
+            ),
+        )
+        assertEquals(
+            OfferGate.STANDARD,
+            OfferPricing.classifyGate(
+                productId = "g1.2tb.ai",
+                title = "Google AI Pro (2 TB)",
+                offerId = null,
+                basePlanId = "monthly",
+                kind = OfferKind.BASE_PLAN,
+            ),
+        )
+    }
 }

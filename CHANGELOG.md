@@ -2,6 +2,17 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.7.2-beta.1] - 2026-11-29
+
+Post-checkout live status verifier, Play server purchase history inspection, server-gate offer labeling, and direct Google Payments Activity access to diagnose `0.00` refunds and mandate cancellations.
+
+### Added
+
+- `OfferGate` classifier in `OfferPricing` (`EFT_PROMO`, `STUDENT`, `PROMO_TIER_5TB`, `STANDARD`) displayed in Offer Breakdown and pre-checkout confirmation so server-gated offers (EFT/partner promos, SheerID student tiers, and 5 TB hardware/promo tiers) are flagged before approving payment or UPI Autopay.
+- Post-checkout live status dialog (`Post-Checkout Status`) shown immediately after `BillingResponseCode.OK`: displays the `SOP.xxxx` order ID, purchase/renewal/acknowledgment state, a **Recheck Status** button that re-queries Play Billing to detect backend acknowledgment or revocation, and a direct **Payments Activity** (`https://pay.google.com`) shortcut to distinguish server-side `Refunded` revocations from UPI Autopay / Google Payments `Canceled` orders.
+- Server-side Play purchase history (`queryPurchaseHistoryAsync(SUBS)`) inside **Active Subscriptions & History**, surfacing previously purchased/trialed Google One SKUs even after revocation or expiration, caching session history to warn on repeat-trial SKUs before checkout, and recording the last checkout outcome in `HookDiagnostics`.
+- Expanded JUnit 4 tests in `OfferPricingTest`, `SubscriptionPolicyTest`, and `HookDiagnosticsTest`.
+
 ## [0.7.1-beta.1] - 2026-11-29
 
 Pre-checkout active subscription conflict detection, official Play Billing `SubscriptionUpdateParams` replacement flow, Google One `1.336` Billing `9.2.0` local callback interop, and post-purchase account state sync.

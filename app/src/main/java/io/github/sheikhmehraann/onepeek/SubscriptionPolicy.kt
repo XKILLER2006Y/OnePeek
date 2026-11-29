@@ -23,6 +23,11 @@ internal data class SubscriptionRecord(
     }
 }
 
+internal data class HistoryRecord(
+    val products: List<String>,
+    val purchaseTime: Long,
+)
+
 internal object SubscriptionPolicy {
     const val GOOGLE_ONE_PACKAGE = OverlayController.GOOGLE_ONE_PACKAGE
 
@@ -45,4 +50,7 @@ internal object SubscriptionPolicy {
         previous.purchaseToken == current.purchaseToken &&
         previous.products.toSet() == current.products.toSet() &&
         previous.isAutoRenewing == current.isAutoRenewing
+
+    fun hasPriorHistoryForSku(history: List<HistoryRecord>, productId: String): Boolean = productId.isNotBlank() &&
+        history.any { productId in it.products }
 }

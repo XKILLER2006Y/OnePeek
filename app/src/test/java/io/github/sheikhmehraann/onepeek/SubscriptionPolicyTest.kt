@@ -75,4 +75,15 @@ class SubscriptionPolicyTest {
         assertFalse(SubscriptionPolicy.isSameSubscription(valid, valid.copy(isAutoRenewing = false)))
         assertFalse(SubscriptionPolicy.isSameSubscription(valid, valid.copy(products = listOf("g1.2tb"))))
     }
+
+    @Test
+    fun detectsPriorPurchaseHistoryBySku() {
+        val history = listOf(
+            HistoryRecord(products = listOf("g1.5tb.ai.12months_eft"), purchaseTime = 1_700_000_000_000L),
+            HistoryRecord(products = listOf("g1.100gb"), purchaseTime = 1_690_000_000_000L),
+        )
+        assertTrue(SubscriptionPolicy.hasPriorHistoryForSku(history, "g1.5tb.ai.12months_eft"))
+        assertFalse(SubscriptionPolicy.hasPriorHistoryForSku(history, "g1.2tb.ai"))
+        assertFalse(SubscriptionPolicy.hasPriorHistoryForSku(history, ""))
+    }
 }

@@ -18,6 +18,9 @@ internal object HookDiagnostics {
     @Volatile
     private var lastScan: String? = null
 
+    @Volatile
+    private var lastCheckout: String? = null
+
     private val installed = Collections.synchronizedSet(LinkedHashSet<String>())
     private val failed = Collections.synchronizedMap(LinkedHashMap<String, String>())
 
@@ -42,6 +45,10 @@ internal object HookDiagnostics {
 
     fun recordScanSummary(summary: String) {
         lastScan = summary
+    }
+
+    fun recordLastCheckout(summary: String) {
+        lastCheckout = summary
     }
 
     fun installedHooks(): List<String> = synchronized(installed) { installed.toList() }
@@ -78,6 +85,9 @@ internal object HookDiagnostics {
         lastScan?.let {
             append("Last scan: $it\n")
         }
+        lastCheckout?.let {
+            append("Last checkout: $it\n")
+        }
     }
 
     internal fun resetForTest() {
@@ -86,6 +96,7 @@ internal object HookDiagnostics {
         lastActivity = null
         attachedCount = 0
         lastScan = null
+        lastCheckout = null
         installed.clear()
         failed.clear()
     }
