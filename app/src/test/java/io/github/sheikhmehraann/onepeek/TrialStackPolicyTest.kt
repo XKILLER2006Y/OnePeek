@@ -15,6 +15,7 @@ class TrialStackPolicyTest {
         recurringPeriod: String = "P1M",
         isAutoRenewing: Boolean = true,
         hasInstallmentPlan: Boolean = false,
+        offerTags: List<String> = emptyList(),
     ): TrialStackCandidate = TrialStackCandidate(
         productId = productId,
         offerId = offerId,
@@ -26,12 +27,14 @@ class TrialStackPolicyTest {
         recurringPeriod = recurringPeriod,
         isAutoRenewing = isAutoRenewing,
         hasInstallmentPlan = hasInstallmentPlan,
+        offerTags = offerTags,
     )
 
     @Test
     fun enforcesSameRecurringPeriodExcludesP15mPrepaidInstallmentAndDefaultsToCore7() {
         val input = listOf(
-            candidate("g1.2tb.ai.12months_eft", "P1Y"),
+            candidate("g1.2tb.ai.12months_eft", "P1Y", offerId = "12months-eft-pixel-2026", offerToken = "tok_pixel"),
+            candidate("g1.2tb.ai.12months_eft", "P1Y", offerId = "eft-12months", offerToken = "tok_generic"),
             candidate("g1.2tb.ai.15months_eft", "P15M"),
             candidate("g1.2tb.ai.1y3m", "P1Y3M"),
             candidate("g1.2tb.ai.2months_eft", "P2M"),
@@ -59,12 +62,14 @@ class TrialStackPolicyTest {
             ),
             selection.included.map { it.productId },
         )
-        // Must pick the P1M monthly offer for subs_variant rather than the P1Y annual offer.
+        assertEquals(
+            "tok_generic",
+            selection.included.first { it.productId == "g1.2tb.ai.12months_eft" }.offerToken,
+        )
         assertEquals(
             "tok_6m_p1m",
             selection.included.first { it.productId == "g1.2tb.ai.subs_variant" }.offerToken,
         )
-        // Core 7 SKUs pre-checked; student & subs_variant unchecked by default to avoid Play multi-line rejections.
         assertEquals(
             setOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai", "g1.2tb.ai.12months_eft"),
             selection.defaultSelectedProductIds,
@@ -81,23 +86,47 @@ class TrialStackPolicyTest {
     }
 
     @Test
-    fun selectsCompatibleNonAiProTrialsWhenNoCoreAiProSkusPresent() {
+    fun partitionsMixedScanTrialsIntoSameTierGroupsAndComputesBisectPresets() {
         val input = listOf(
+            candidate("g1.2tb.ai.2months_eft", "P2M"),
+            candidate("g1.play.2tb.ai", "P3M"),
+            candidate("g1.2tb.ai.6months_eft", "P6M"),
+            candidate("g1.2tb.ai.18months_eft", "P18M"),
             candidate("g1.play.helium", "P1Y"),
+            candidate("g1.helium.3months_eft", "P3M"),
             candidate("g1.2tb.1year_eft", "P1Y"),
-            candidate("g1.play.helium.student", "P1Y"),
+            candidate("g1.2tb.3months_eft", "P3M"),
+            candidate("g1.100gb.1month_eft", "P1M"),
         )
-        val selection = TrialStackPolicy.select(input)
-        assertEquals(3, selection.included.size)
-        assertEquals(setOf("g1.play.helium", "g1.2tb.1year_eft"), selection.defaultSelectedProductIds)
+
+        val groups = TrialStackPolicy.partitionByFamily(input)
+        assertEquals(
+            listOf(
+                TrialTierFamily.AI_PRO,
+                TrialTierFamily.AI_PLUS_HELIUM,
+                TrialTierFamily.STORAGE_2TB,
+                TrialTierFamily.STORAGE_100GB,
+            ),
+            groups.map { it.family },
+        )
+
+        val aiProItems = groups.first().selection.included
+        assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.18months_eft"), TrialStackPolicy.minimalPair(aiProItems))
+        assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai"), TrialStackPolicy.firstHalf(aiProItems))
+        assertEquals(setOf("g1.2tb.ai.6months_eft", "g1.2tb.ai.18months_eft"), TrialStackPolicy.secondHalf(aiProItems))
+        assertEquals(
+            setOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai", "g1.2tb.ai.6months_eft"),
+            TrialStackPolicy.withoutLongest(aiProItems),
+        )
     }
 
     @Test
-    fun parsesCompoundAndStandardIsoPeriodsConsistently() {
+    fun parsesCompoundAndStandardIsoPeriodsAndAllTierListSize() {
         assertEquals(12.0, TrialStackPolicy.periodToMonths("P1Y"), 0.001)
         assertEquals(15.0, TrialStackPolicy.periodToMonths("P15M"), 0.001)
         assertTrue(TrialStackPolicy.periodToMonths("P13W1D") in 3.0..3.1)
         assertEquals(0.0, TrialStackPolicy.periodToMonths("invalid"), 0.001)
         assertEquals(18, TrialStackPolicy.candidateSkus.distinct().size)
+        assertEquals(36, TrialStackPolicy.allTierCandidateSkus.size)
     }
 }

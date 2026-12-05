@@ -2,6 +2,17 @@ package io.github.sheikhmehraann.onepeek
 
 import kotlin.math.abs
 
+internal enum class TrialTierFamily {
+    AI_PRO,
+    AI_PLUS_HELIUM,
+    STORAGE_2TB,
+    STORAGE_200GB,
+    STORAGE_100GB,
+    STORAGE_30GB,
+    ULTRA,
+    OTHER,
+}
+
 internal data class TrialStackCandidate(
     val productId: String,
     val offerId: String?,
@@ -13,6 +24,7 @@ internal data class TrialStackCandidate(
     val recurringPeriod: String = "P1M",
     val isAutoRenewing: Boolean = true,
     val hasInstallmentPlan: Boolean = false,
+    val offerTags: List<String> = emptyList(),
 )
 
 internal data class TrialStackSelection(
@@ -23,13 +35,30 @@ internal data class TrialStackSelection(
     val excludedIncompatible: List<String>,
 )
 
+internal data class TrialStackGroup(
+    val family: TrialTierFamily,
+    val selection: TrialStackSelection,
+)
+
 /**
- * Pure selection, Play multi-line compatibility filtering, and ordering rules
- * for single-checkout multi-trial carts.
+ * Pure selection, same-tier partitioning, Play multi-line compatibility filtering,
+ * and conflict-isolation preset helpers for single-checkout multi-trial carts.
  */
 internal object TrialStackPolicy {
     const val EXCLUDED_MONTHS = 15.0
     private val isoPeriodRegex = Regex("^P(?:(\\d+)Y)?(?:(\\d+)M)?(?:(\\d+)W)?(?:(\\d+)D)?$")
+    private val oemOrRestrictedOfferHints = listOf(
+        "pixel",
+        "samsung",
+        "galaxy",
+        "xiaomi",
+        "oneplus",
+        "oppo",
+        "chromebook",
+        "student",
+        "winback",
+        "jio",
+    )
 
     val coreAiProSkus: Set<String> = setOf(
         "g1.2tb.ai.2months_eft",
@@ -62,6 +91,33 @@ internal object TrialStackPolicy {
         "g1.gemini.2tb.12months_eft",
     )
 
+    /**
+     * Two-batch (36-SKU) free-trial scan list covering AI Pro plus AI Plus (Helium)
+     * and core storage trial pools so non-AI-Pro tiers can also be stacked within their own tier.
+     */
+    val allTierCandidateSkus: List<String> = candidateSkus.plus(
+        listOf(
+            "g1.play.helium",
+            "g1.helium.12months_eft",
+            "g1.helium.6months_eft",
+            "g1.helium.3months_eft",
+            "g1.helium.1month_eft",
+            "g1.2tb.1year_eft",
+            "g1.2tb.12months_eft",
+            "g1.2tb.6months_eft",
+            "g1.2tb.3months_eft",
+            "g1.2tb.1month_eft",
+            "g1.200gb.1year_eft",
+            "g1.200gb.12months_eft",
+            "g1.200gb.3months_eft",
+            "g1.200gb.1month_eft",
+            "g1.100gb.1year_eft",
+            "g1.100gb.12months_eft",
+            "g1.100gb.3months_eft",
+            "g1.100gb.1month_eft",
+        ),
+    ).distinct()
+
     fun periodToMonths(period: String?): Double {
         if (period.isNullOrBlank()) return 0.0
         val match = isoPeriodRegex.matchEntire(period.trim()) ?: return 0.0
@@ -72,6 +128,34 @@ internal object TrialStackPolicy {
         return years * 12.0 + months + weeks * 7.0 / 30.0 + days / 30.0
     }
 
+    fun tierFamilyOf(productId: String): TrialTierFamily {
+        val low = productId.lowercase()
+        return when {
+            "20tb" in low || "30tb" in low || "ultra" in low || low == "g1.ai.pro" || low.startsWith("g1.play.ai.pro") ->
+                TrialTierFamily.ULTRA
+
+            "helium" in low || "400gb" in low || "ai.plus" in low ->
+                TrialTierFamily.AI_PLUS_HELIUM
+
+            ".ai" in low || "gemini" in low ->
+                TrialTierFamily.AI_PRO
+
+            "2tb" in low ->
+                TrialTierFamily.STORAGE_2TB
+
+            "200gb" in low ->
+                TrialTierFamily.STORAGE_200GB
+
+            "100gb" in low ->
+                TrialTierFamily.STORAGE_100GB
+
+            "30gb" in low ->
+                TrialTierFamily.STORAGE_30GB
+
+            else -> TrialTierFamily.OTHER
+        }
+    }
+
     fun isHighConflictSku(productId: String): Boolean {
         val low = productId.lowercase()
         return "student" in low ||
@@ -80,6 +164,57 @@ internal object TrialStackPolicy {
             "20tb" in low ||
             "30tb" in low ||
             "ultra" in low
+    }
+
+    fun isRestrictedOfferMetadata(candidate: TrialStackCandidate): Boolean {
+        val combined = buildString {
+            append(candidate.offerId.orEmpty().lowercase())
+            append(' ')
+            append(candidate.offerTags.joinToString(" ").lowercase())
+        }
+        return oemOrRestrictedOfferHints.any { it in combined }
+    }
+
+    fun partitionByFamily(candidates: List<TrialStackCandidate>): List<TrialStackGroup> {
+        val grouped = candidates.groupBy { tierFamilyOf(it.productId) }
+        val order = listOf(
+            TrialTierFamily.AI_PRO,
+            TrialTierFamily.AI_PLUS_HELIUM,
+            TrialTierFamily.STORAGE_2TB,
+            TrialTierFamily.STORAGE_200GB,
+            TrialTierFamily.STORAGE_100GB,
+            TrialTierFamily.STORAGE_30GB,
+            TrialTierFamily.ULTRA,
+            TrialTierFamily.OTHER,
+        )
+        return order.mapNotNull { family ->
+            val items = grouped[family].orEmpty()
+            if (items.isEmpty()) return@mapNotNull null
+            val selection = select(items)
+            if (selection.included.isEmpty()) null else TrialStackGroup(family, selection)
+        }
+    }
+
+    fun minimalPair(items: List<TrialStackCandidate>): Set<String> {
+        if (items.size <= 2) return items.map { it.productId }.toSet()
+        return setOf(items.first().productId, items.last().productId)
+    }
+
+    fun firstHalf(items: List<TrialStackCandidate>): Set<String> {
+        if (items.isEmpty()) return emptySet()
+        val count = ((items.size + 1) / 2).coerceAtLeast(1)
+        return items.take(count).map { it.productId }.toSet()
+    }
+
+    fun secondHalf(items: List<TrialStackCandidate>): Set<String> {
+        if (items.isEmpty()) return emptySet()
+        val start = (items.size / 2).coerceAtMost(items.lastIndex)
+        return items.drop(start).map { it.productId }.toSet()
+    }
+
+    fun withoutLongest(items: List<TrialStackCandidate>): Set<String> {
+        if (items.size <= 1) return items.map { it.productId }.toSet()
+        return items.dropLast(1).map { it.productId }.toSet()
     }
 
     fun select(candidates: List<TrialStackCandidate>): TrialStackSelection {
@@ -146,7 +281,7 @@ internal object TrialStackPolicy {
         for (candidate in byPeriod[targetPeriod].orEmpty()) {
             excludedReasons.remove(candidate.productId)
             val existing = bestByProduct[candidate.productId]
-            if (existing == null || candidate.months > existing.months) {
+            if (existing == null || isPreferredOffer(candidate, existing)) {
                 bestByProduct[candidate.productId] = candidate
             }
         }
@@ -179,5 +314,14 @@ internal object TrialStackPolicy {
             excludedP15m = excludedP15m.sortedBy { it.productId },
             excludedIncompatible = excludedReasons.values.sorted(),
         )
+    }
+
+    private fun isPreferredOffer(candidate: TrialStackCandidate, existing: TrialStackCandidate): Boolean {
+        val candidateRestricted = isRestrictedOfferMetadata(candidate)
+        val existingRestricted = isRestrictedOfferMetadata(existing)
+        if (candidateRestricted != existingRestricted) {
+            return !candidateRestricted
+        }
+        return candidate.months > existing.months
     }
 }

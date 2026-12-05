@@ -2,6 +2,19 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.9.2-beta.1] - 2026-12-05
+
+Same-tier multi-trial stacking across all Google One tiers (`AI Pro`, `AI Plus / Helium`, `2 TB`, `200 GB`, `100 GB`), generic non-OEM offer preference, and cart conflict-isolation presets (`Minimal Pair`, `Drop Longest`, `First/Second Half` bisect).
+
+### Added
+
+- Partitioned multi-trial stacking by subscription tier family (`TrialTierFamily`: `AI_PRO`, `AI_PLUS_HELIUM`, `STORAGE_2TB`, `STORAGE_200GB`, `STORAGE_100GB`, `STORAGE_30GB`, `ULTRA`) and expanded **Stack Free Trials by Tier (1 Checkout)** to query 36 candidate SKUs across 2 batches so non-AI-Pro tiers can also be stacked strictly within their own tier without cross-tier Play rejections.
+- Added **Presets** inside the multi-select trial picker (`Recommended`, `Minimal Pair`, `Drop Longest`, `First Half`, `Second Half`, `Select All Compatible`, and `Switch Account & Rescan`) so users can isolate any single conflicting SKU or test whether an account hits a server-side multi-account/payment-profile limit.
+
+### Fixed
+
+- Updated `TrialStackPolicy` offer deduplication to prefer generic `eft-*` / `freetrial` offers over OEM/partner/student/winback-tagged offers (`pixel`, `samsung`, `xiaomi`, `jio`, `student`, `winback`) when a SKU exposes multiple `$0` offers under the same recurring period.
+
 ## [0.9.1-beta.1] - 2026-12-05
 
 Multi-line Play Billing compatibility filtering, interactive checkbox trial stacker, active-subscription conflict check, multi-account BillingClient disconnect fix, and stack-from-any-scan support.
