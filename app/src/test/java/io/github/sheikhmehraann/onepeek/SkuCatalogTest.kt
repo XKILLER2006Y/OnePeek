@@ -32,18 +32,23 @@ class SkuCatalogTest {
     fun classifiesUltra5xUltra20xAiStorageAddonAndLiveSkus() {
         assertEquals(UltraTier.ULTRA_5X_20TB, SkuCatalog.ultraTierOf("g1.play.20tb"))
         assertEquals(UltraTier.ULTRA_5X_20TB, SkuCatalog.ultraTierOf("g1.20tb.v2"))
+        assertEquals(UltraTier.ULTRA_5X_20TB, SkuCatalog.ultraTierOf("g1.20tb.m"))
         assertEquals(UltraTier.ULTRA_20X_30TB, SkuCatalog.ultraTierOf("g1.play.ai.pro"))
         assertEquals(UltraTier.ULTRA_20X_30TB, SkuCatalog.ultraTierOf("g1.ai.pro"))
         assertEquals(UltraTier.ULTRA_20X_30TB, SkuCatalog.ultraTierOf("g1.30tb"))
+        assertEquals(UltraTier.ULTRA_20X_30TB, SkuCatalog.ultraTierOf("g1.30tb.m"))
+        assertEquals(UltraTier.ULTRA_20X_30TB, SkuCatalog.ultraTierOf("g1.30tb.ai.12months_eft"))
         assertEquals(UltraTier.ULTRA_20X_30TB, SkuCatalog.ultraTierOf("g1.future.plan", "Google AI Ultra (30 TB)"))
         assertEquals(SkuCategory.ULTRA, SkuCatalog.categoryOf("g1.play.20tb"))
         assertEquals(SkuCategory.ULTRA, SkuCatalog.categoryOf("g1.play.ai.pro"))
         assertEquals(SkuCategory.ULTRA, SkuCatalog.categoryOf("g1.ai.pro"))
         assertEquals(SkuCategory.AI_PRO_PLUS, SkuCatalog.categoryOf("g1.2tb.ai.subs_variant"))
         assertEquals(SkuCategory.AI_PRO_PLUS, SkuCatalog.categoryOf("g1.play.2tb.ai.student"))
+        assertEquals(SkuCategory.AI_PRO_PLUS, SkuCatalog.categoryOf("g1.gemini.2tb.12months_eft"))
         assertEquals(SkuCategory.STORAGE, SkuCatalog.categoryOf("g1.100gb"))
         assertEquals(SkuCategory.ADDON, SkuCatalog.categoryOf("g1.youtube_premium_individual_add_on"))
         assertEquals(SkuCategory.ADDON, SkuCatalog.categoryOf("g1.youtube_premium_lite_add_on"))
+        assertEquals(SkuCategory.ADDON, SkuCatalog.categoryOf("g1.workspace_addon"))
         assertEquals(SkuCategory.DYNAMIC, SkuCatalog.categoryOf("g1.unknown.regional"))
     }
 
@@ -92,6 +97,8 @@ class SkuCatalogTest {
         assertTrue(quick.contains("g1.play.20tb"))
         assertTrue(quick.contains("g1.play.ai.pro"))
         assertTrue(quick.contains("g1.2tb.ai.12months_eft"))
+        assertTrue(quick.contains("g1.30tb.m"))
+        assertTrue(quick.contains("g1.gemini.2tb.12months_eft"))
 
         val ultra = SkuCatalog.ultraScanSkus()
         assertEquals(ultra.size, ultra.toSet().size)

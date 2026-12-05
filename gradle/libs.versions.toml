@@ -2,7 +2,7 @@
 agp = "9.1.0"
 libxposed-api = "102.0.0"
 xposed-legacy-api = "82"
-play-billing = "5.2.1"
+play-billing = "9.1.0"
 spotless = "8.10.2"
 junit = "4.13.2"
 

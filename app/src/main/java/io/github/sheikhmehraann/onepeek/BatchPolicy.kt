@@ -12,10 +12,17 @@ internal data class ScanStats(
     val queriedSkus: Int = 0,
     val returnedProducts: Int = 0,
     val returnedOffers: Int = 0,
+    val unfetchedNoOffer: Int = 0,
+    val unfetchedNotFound: Int = 0,
+    val unfetchedInvalid: Int = 0,
+    val unfetchedOther: Int = 0,
     val lastErrorCode: Int? = null,
     val lastErrorMessage: String = "",
     val canceled: Boolean = false,
 ) {
+    val unfetchedTotal: Int
+        get() = unfetchedNoOffer + unfetchedNotFound + unfetchedInvalid + unfetchedOther
+
     fun formatSummary(): String = buildString {
         append("$label: $okBatches/$totalBatches batches OK")
         if (failedBatches > 0) append(", $failedBatches failed")
@@ -23,6 +30,11 @@ internal data class ScanStats(
         if (retriedBatches > 0) append(", $retriedBatches retries")
         if (canceled) append(", stopped early")
         append(" | $queriedSkus/$requestedSkus SKUs, $returnedProducts products, $returnedOffers offers")
+        if (unfetchedTotal > 0) {
+            append(" | unfetched: noOffer=$unfetchedNoOffer, notFound=$unfetchedNotFound")
+            if (unfetchedInvalid > 0) append(", invalid=$unfetchedInvalid")
+            if (unfetchedOther > 0) append(", other=$unfetchedOther")
+        }
         if (lastErrorCode != null) {
             append(" | last error=$lastErrorCode")
             if (lastErrorMessage.isNotBlank()) append(" ($lastErrorMessage)")

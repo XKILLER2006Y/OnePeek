@@ -45,8 +45,8 @@ class AccountHintTest {
 
     @Test
     fun identifiesModuleBillingVersionWritesOnly() {
-        assertTrue(AccountHint.isModuleBillingVersionWrite("playBillingLibraryVersion", "5.2.1"))
-        assertFalse(AccountHint.isModuleBillingVersionWrite("playBillingLibraryVersion", "9.2.0"))
-        assertFalse(AccountHint.isModuleBillingVersionWrite("otherKey", "5.2.1"))
+        assertTrue(AccountHint.isModuleBillingVersionWrite("playBillingLibraryVersion", "9.1.0"))
+        assertFalse(AccountHint.isModuleBillingVersionWrite("playBillingLibraryVersion", "9.2.1"))
+        assertFalse(AccountHint.isModuleBillingVersionWrite("otherKey", "9.1.0"))
     }
 }

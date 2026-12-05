@@ -24,15 +24,16 @@ import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
+import com.android.billingclient.api.GetBillingConfigParams
+import com.android.billingclient.api.PendingPurchasesParams
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.ProductDetailsResponseListener
 import com.android.billingclient.api.Purchase
-import com.android.billingclient.api.PurchaseHistoryRecord
-import com.android.billingclient.api.PurchaseHistoryResponseListener
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
-import com.android.billingclient.api.QueryPurchaseHistoryParams
+import com.android.billingclient.api.QueryProductDetailsResult
 import com.android.billingclient.api.QueryPurchasesParams
+import com.android.billingclient.api.UnfetchedProduct
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -48,7 +49,9 @@ internal class BillingSession(activity: Activity) {
     private var localBillingReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
     private var lastLaunchedSku: String? = null
-    private var cachedHistory: List<HistoryRecord> = emptyList()
+    private var suspendedTokens: Set<String> = emptySet()
+    private var cachedCountryCode: String? = null
+    private var lastNoOfferSkus: List<String> = emptyList()
 
     @Volatile
     private var requestId = 0
@@ -238,6 +241,7 @@ internal class BillingSession(activity: Activity) {
         val retryQueue = ArrayDeque<Int>()
         val seenKeys = LinkedHashSet<String>()
         val seenProducts = LinkedHashSet<String>()
+        val noOfferSkus = LinkedHashSet<String>()
         val collected = mutableListOf<OfferEntry>()
 
         var nextIndex = 0
@@ -248,6 +252,10 @@ internal class BillingSession(activity: Activity) {
         var timedOutBatches = 0
         var retriedBatches = 0
         var queriedSkus = 0
+        var unfetchedNoOffer = 0
+        var unfetchedNotFound = 0
+        var unfetchedInvalid = 0
+        var unfetchedOther = 0
         var lastErrorCode: Int? = null
         var lastErrorMessage = ""
         var concurrency = BatchPolicy.MAX_CONCURRENCY
@@ -272,6 +280,10 @@ internal class BillingSession(activity: Activity) {
             queriedSkus = queriedSkus,
             returnedProducts = seenProducts.size,
             returnedOffers = collected.size,
+            unfetchedNoOffer = unfetchedNoOffer,
+            unfetchedNotFound = unfetchedNotFound,
+            unfetchedInvalid = unfetchedInvalid,
+            unfetchedOther = unfetchedOther,
             lastErrorCode = lastErrorCode,
             lastErrorMessage = lastErrorMessage,
             canceled = canceled,
@@ -282,6 +294,7 @@ internal class BillingSession(activity: Activity) {
             finishedScan = true
             val stats = currentStats(canceled)
             lastScanStats = stats
+            lastNoOfferSkus = noOfferSkus.toList()
             HookDiagnostics.recordScanSummary(stats.formatSummary())
             val snapshot = sortOffers(collected)
 
@@ -351,6 +364,7 @@ internal class BillingSession(activity: Activity) {
             code: Int,
             message: String,
             details: List<ProductDetails>,
+            unfetched: List<UnfetchedProduct> = emptyList(),
         ) {
             if (finishedScan || !isCurrent(id)) return
             if (code == BillingClient.BillingResponseCode.OK) {
@@ -364,6 +378,20 @@ internal class BillingSession(activity: Activity) {
                         if (seenKeys.add(entry.dedupKey)) {
                             collected.add(entry)
                         }
+                    }
+                }
+                for (item in unfetched) {
+                    when (item.statusCode) {
+                        UnfetchedProduct.StatusCode.NO_ELIGIBLE_OFFER -> {
+                            unfetchedNoOffer += 1
+                            noOfferSkus.add(item.productId)
+                        }
+
+                        UnfetchedProduct.StatusCode.PRODUCT_NOT_FOUND -> unfetchedNotFound += 1
+
+                        UnfetchedProduct.StatusCode.INVALID_PRODUCT_ID_FORMAT -> unfetchedInvalid += 1
+
+                        else -> unfetchedOther += 1
                     }
                 }
                 updateProgress()
@@ -419,12 +447,18 @@ internal class BillingSession(activity: Activity) {
 
                 billing.queryProductDetailsAsync(
                     params,
-                    ProductDetailsResponseListener { result, details ->
+                    ProductDetailsResponseListener { result, queryResult ->
                         uiHandler.post {
                             if (!done.compareAndSet(false, true)) return@post
                             uiHandler.removeCallbacks(watchdog)
                             active -= 1
-                            handleBatchDone(index, result.responseCode, result.debugMessage, details.orEmpty())
+                            handleBatchDone(
+                                index,
+                                result.responseCode,
+                                result.debugMessage,
+                                queryResult.productDetailsList,
+                                queryResult.unfetchedProductList,
+                            )
                         }
                     },
                 )
@@ -511,6 +545,7 @@ internal class BillingSession(activity: Activity) {
                 try {
                     val params = QueryPurchasesParams.newBuilder()
                         .setProductType(BillingClient.ProductType.SUBS)
+                        .includeSuspendedSubscriptions(true)
                         .build()
                     billing.queryPurchasesAsync(params) { result, purchases ->
                         uiHandler.post {
@@ -524,9 +559,9 @@ internal class BillingSession(activity: Activity) {
                                 )
                                 return@post
                             }
-                            queryGoogleOneHistory(billing, currentId) { history ->
-                                showSubscriptionsDialog(currentId, purchases.orEmpty(), history)
-                            }
+                            val list = purchases.orEmpty()
+                            suspendedTokens = list.filter { it.isSuspended }.map { it.purchaseToken }.toSet()
+                            showSubscriptionsDialog(currentId, list, cachedCountryCode)
                         }
                     }
                 } catch (t: Throwable) {
@@ -542,45 +577,18 @@ internal class BillingSession(activity: Activity) {
         )
     }
 
-    private fun queryGoogleOneHistory(
-        billing: BillingClient,
-        id: Int,
-        onResult: (List<HistoryRecord>) -> Unit,
-    ) {
-        val done = AtomicBoolean(false)
-        val watchdog = Runnable {
-            if (!done.compareAndSet(false, true)) return@Runnable
-            if (isCurrent(id)) onResult(emptyList())
-        }
-        uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
-        try {
-            val params = QueryPurchaseHistoryParams.newBuilder()
-                .setProductType(BillingClient.ProductType.SUBS)
-                .build()
-            billing.queryPurchaseHistoryAsync(
-                params,
-                PurchaseHistoryResponseListener { result, records ->
-                    uiHandler.post {
-                        if (!done.compareAndSet(false, true)) return@post
-                        uiHandler.removeCallbacks(watchdog)
-                        if (!isCurrent(id)) return@post
-                        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                            onResult(emptyList())
-                            return@post
-                        }
-                        val history = records.orEmpty()
-                            .map(::toHistoryRecord)
-                            .sortedByDescending { it.purchaseTime }
-                        cachedHistory = history
-                        onResult(history)
+    private fun fetchBillingCountry(billing: BillingClient) {
+        if (cachedCountryCode != null) return
+        runCatching {
+            val params = GetBillingConfigParams.newBuilder().build()
+            billing.getBillingConfigAsync(params) { result, config ->
+                if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                    val country = config?.countryCode?.trim()?.uppercase().orEmpty()
+                    if (country.isNotEmpty()) {
+                        cachedCountryCode = country
+                        HookDiagnostics.recordBillingCountry(country)
                     }
-                },
-            )
-        } catch (t: Throwable) {
-            if (done.compareAndSet(false, true)) {
-                uiHandler.removeCallbacks(watchdog)
-                Log.w(TAG, "Purchase history query threw", t)
-                if (isCurrent(id)) onResult(emptyList())
+                }
             }
         }
     }
@@ -588,11 +596,11 @@ internal class BillingSession(activity: Activity) {
     private fun showSubscriptionsDialog(
         id: Int,
         purchases: List<Purchase>,
-        history: List<HistoryRecord>,
+        countryCode: String?,
     ) {
         onUi(id) { activity ->
             val relevant = purchases.map(::toRecord).filter { it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE }
-            if (relevant.isEmpty() && history.isEmpty()) {
+            if (relevant.isEmpty()) {
                 AlertDialog.Builder(activity)
                     .setTitle(text(activity, R.string.dialog_subs_title))
                     .setMessage(text(activity, R.string.dialog_subs_empty, accountSummary(activity)))
@@ -607,23 +615,15 @@ internal class BillingSession(activity: Activity) {
                 return@onUi
             }
             val summary = buildString {
-                append("Account: ${accountSummary(activity)}\n\n")
-                append("Active Google One subscriptions:\n")
-                if (relevant.isEmpty()) {
-                    append("- None currently active\n")
-                } else {
-                    for (record in relevant) {
-                        append(formatRecordBlock(record))
-                        append('\n')
-                    }
+                append("Account: ${accountSummary(activity)}\n")
+                if (!countryCode.isNullOrBlank()) {
+                    append("Play billing country: $countryCode\n")
                 }
-                if (history.isNotEmpty()) {
-                    append("\nRecent Play server history (survives revocations):\n")
-                    for (item in history) {
-                        val skus = item.products.joinToString(", ").ifBlank { "Google One" }
-                        val whenStr = if (item.purchaseTime > 0L) " (${formatTimestamp(item.purchaseTime)})" else ""
-                        append("- $skus$whenStr\n")
-                    }
+                append('\n')
+                append("Active & suspended Google One subscriptions:\n")
+                for (record in relevant) {
+                    append(formatRecordBlock(record))
+                    append('\n')
                 }
             }
             AlertDialog.Builder(activity)
@@ -658,13 +658,23 @@ internal class BillingSession(activity: Activity) {
         uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
 
         try {
+            val pendingParams = PendingPurchasesParams.newBuilder()
+                .enableOneTimeProducts()
+                .enablePrepaidPlans()
+                .build()
             val billing = BillingClient.newBuilder(activity.applicationContext)
                 .setListener(
                     PurchasesUpdatedListener { result, purchases ->
-                        handleCheckoutCallback(id, result.responseCode, purchases.orEmpty())
+                        handleCheckoutCallback(
+                            id = id,
+                            responseCode = result.responseCode,
+                            subResponseCode = result.onPurchasesUpdatedSubResponseCode,
+                            callbackPurchases = purchases.orEmpty(),
+                        )
                     },
                 )
-                .enablePendingPurchases()
+                .enablePendingPurchases(pendingParams)
+                .enableAutoServiceReconnection()
                 .build()
             client = billing
             billing.startConnection(
@@ -675,6 +685,7 @@ internal class BillingSession(activity: Activity) {
                             uiHandler.removeCallbacks(watchdog)
                             if (!isCurrent(id)) return@post
                             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                                fetchBillingCountry(billing)
                                 onReady(billing)
                             } else {
                                 onConnectFailed(result.responseCode, result.debugMessage)
@@ -866,7 +877,9 @@ internal class BillingSession(activity: Activity) {
                 dialog.dismiss()
                 if (!isCurrent(id)) return@setSingleChoiceItems
                 AccountHint.select(activity, if (index == 0) null else accounts[index - 1])
-                cachedHistory = emptyList()
+                suspendedTokens = emptySet()
+                cachedCountryCode = null
+                lastNoOfferSkus = emptyList()
                 toastShort(R.string.status_account_saved, accountSummary(activity))
                 if (rescanOnSelect) {
                     scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
@@ -914,8 +927,12 @@ internal class BillingSession(activity: Activity) {
         val maskedAccount = AccountHint.effectiveAccount?.let(AccountHint::mask) ?: "Auto (Play default)"
         append("OnePeek Scan Report\n")
         append("Account: $maskedAccount\n")
+        cachedCountryCode?.let { append("Play billing country: $it\n") }
         append("Billing currency: $currencies\n")
         lastScanStats?.let { append("Scan: ${it.formatSummary()}\n") }
+        if (lastNoOfferSkus.isNotEmpty()) {
+            append("Ineligible SKUs (${lastNoOfferSkus.size}): ${lastNoOfferSkus.take(12).joinToString(", ")}\n")
+        }
         append("Catalog SKUs: ${SkuCatalog.allSkus().size} (Ultra: ${SkuCatalog.ultraSkus.size}, Live captured: ${SkuCatalog.observedCount()})\n")
         append("Returned offers: ${allOffers.size} | Ultra free trials: ${ultraFree.size} | Ultra intro promos: ${ultraPromos.size} | Total Ultra: ${ultraAll.size} | All free trials: ${allTrials.size}\n")
         if (ultraAll.isNotEmpty()) {
@@ -1009,9 +1026,6 @@ internal class BillingSession(activity: Activity) {
             if (offer.gate != OfferGate.STANDARD) {
                 append(text(activity, R.string.confirm_gate_warning, gateLabel(activity, offer.gate)))
             }
-            if (SubscriptionPolicy.hasPriorHistoryForSku(cachedHistory, offer.product.productId)) {
-                append(text(activity, R.string.confirm_prior_history_note))
-            }
         }
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.confirm_title))
@@ -1085,11 +1099,11 @@ internal class BillingSession(activity: Activity) {
         oldSub: SubscriptionRecord,
     ) {
         val modes = listOf(
-            BillingFlowParams.ProrationMode.IMMEDIATE_WITH_TIME_PRORATION to text(activity, R.string.mode_time_proration),
-            BillingFlowParams.ProrationMode.IMMEDIATE_AND_CHARGE_PRORATED_PRICE to text(activity, R.string.mode_charge_prorated),
-            BillingFlowParams.ProrationMode.IMMEDIATE_AND_CHARGE_FULL_PRICE to text(activity, R.string.mode_charge_full),
-            BillingFlowParams.ProrationMode.IMMEDIATE_WITHOUT_PRORATION to text(activity, R.string.mode_without_proration),
-            BillingFlowParams.ProrationMode.DEFERRED to text(activity, R.string.mode_deferred),
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE to text(activity, R.string.mode_charge_full),
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.WITH_TIME_PRORATION to text(activity, R.string.mode_time_proration),
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_PRORATED_PRICE to text(activity, R.string.mode_charge_prorated),
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.WITHOUT_PRORATION to text(activity, R.string.mode_without_proration),
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.DEFERRED to text(activity, R.string.mode_deferred),
         )
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.replace_mode_title))
@@ -1166,6 +1180,7 @@ internal class BillingSession(activity: Activity) {
         try {
             val params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.SUBS)
+                .includeSuspendedSubscriptions(true)
                 .build()
             billing.queryPurchasesAsync(params) { result, purchases ->
                 uiHandler.post {
@@ -1176,7 +1191,9 @@ internal class BillingSession(activity: Activity) {
                         onResult(false, emptyList())
                         return@post
                     }
-                    val records = purchases.orEmpty()
+                    val list = purchases.orEmpty()
+                    suspendedTokens = list.filter { it.isSuspended }.map { it.purchaseToken }.toSet()
+                    val records = list
                         .map(::toRecord)
                         .filter { it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE }
                     onResult(true, records)
@@ -1241,7 +1258,7 @@ internal class BillingSession(activity: Activity) {
                 .build()
             billing.queryProductDetailsAsync(
                 params,
-                ProductDetailsResponseListener { result, details ->
+                ProductDetailsResponseListener { result, queryResult ->
                     uiHandler.post {
                         if (!done.compareAndSet(false, true)) return@post
                         uiHandler.removeCallbacks(watchdog)
@@ -1250,7 +1267,7 @@ internal class BillingSession(activity: Activity) {
                             launchBillingFlowDirect(activity, billing, id, offer, replacement)
                             return@post
                         }
-                        val freshProduct = details.orEmpty().firstOrNull { it.productId == offer.product.productId }
+                        val freshProduct = queryResult.productDetailsList.firstOrNull { it.productId == offer.product.productId }
                         val freshOffer = freshProduct?.subscriptionOfferDetails.orEmpty().firstOrNull {
                             it.basePlanId == offer.details.basePlanId && it.offerId == offer.details.offerId
                         }
@@ -1292,7 +1309,7 @@ internal class BillingSession(activity: Activity) {
             if (replacement != null) {
                 val updateParams = BillingFlowParams.SubscriptionUpdateParams.newBuilder()
                     .setOldPurchaseToken(replacement.oldSubscription.purchaseToken)
-                    .setReplaceProrationMode(replacement.prorationMode)
+                    .setSubscriptionReplacementMode(replacement.prorationMode)
                     .build()
                 paramsBuilder.setSubscriptionUpdateParams(updateParams)
             }
@@ -1508,12 +1525,8 @@ internal class BillingSession(activity: Activity) {
         purchaseTime = purchase.purchaseTime,
     )
 
-    private fun toHistoryRecord(record: PurchaseHistoryRecord): HistoryRecord = HistoryRecord(
-        products = record.products.toList(),
-        purchaseTime = record.purchaseTime,
-    )
-
     private fun formatRecordBlock(record: SubscriptionRecord): String = buildString {
+        val suspendedNote = if (record.purchaseToken in suspendedTokens) " | Suspended" else ""
         val state = when {
             record.isPurchased -> "Purchased"
             record.isPending -> "Pending"
@@ -1525,7 +1538,7 @@ internal class BillingSession(activity: Activity) {
         if (record.orderId.isNotBlank()) {
             append("  Order: ${record.orderId}\n")
         }
-        append("  $state | $renew\n")
+        append("  $state$suspendedNote | $renew\n")
         append("  $ack")
         if (record.purchaseTime > 0L) {
             append("\n  Purchased: ${formatTimestamp(record.purchaseTime)}")
@@ -1565,6 +1578,7 @@ internal class BillingSession(activity: Activity) {
     private fun handleCheckoutCallback(
         id: Int,
         responseCode: Int,
+        subResponseCode: Int = BillingClient.OnPurchasesUpdatedSubResponseCode.NO_APPLICABLE_SUB_RESPONSE_CODE,
         callbackPurchases: List<Purchase> = emptyList(),
     ) {
         if (!isCurrent(id)) return
@@ -1572,7 +1586,12 @@ internal class BillingSession(activity: Activity) {
         val sku = lastLaunchedSku.orEmpty().ifBlank { "Google One" }
         toastShort(R.string.status_purchase_callback, responseCode)
         if (responseCode != BillingClient.BillingResponseCode.OK) {
-            HookDiagnostics.recordLastCheckout("$sku: code=$responseCode")
+            val subSuffix = when (subResponseCode) {
+                BillingClient.OnPurchasesUpdatedSubResponseCode.USER_INELIGIBLE -> ", sub=user_ineligible"
+                BillingClient.OnPurchasesUpdatedSubResponseCode.PAYMENT_DECLINED_DUE_TO_INSUFFICIENT_FUNDS -> ", sub=insufficient_funds"
+                else -> ""
+            }
+            HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix")
             return
         }
         requestAccountStateSync()
@@ -1693,7 +1712,9 @@ internal class BillingSession(activity: Activity) {
         closed = true
         awaitingCheckoutCallback = false
         lastLaunchedSku = null
-        cachedHistory = emptyList()
+        suspendedTokens = emptySet()
+        cachedCountryCode = null
+        lastNoOfferSkus = emptyList()
         requestId += 1
         uiHandler.removeCallbacksAndMessages(null)
         dismissProgressDialog()

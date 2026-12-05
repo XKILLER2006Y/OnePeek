@@ -40,6 +40,8 @@ class BatchPolicyTest {
             queriedSkus = 231,
             returnedProducts = 40,
             returnedOffers = 75,
+            unfetchedNoOffer = 12,
+            unfetchedNotFound = 179,
             lastErrorCode = BatchPolicy.CODE_SERVICE_TIMEOUT,
             lastErrorMessage = "Batch timed out",
         )
@@ -48,6 +50,7 @@ class BatchPolicyTest {
         assertTrue(summary.contains("1 failed (1 timed out)"))
         assertTrue(summary.contains("2 retries"))
         assertTrue(summary.contains("40 products, 75 offers"))
+        assertTrue(summary.contains("unfetched: noOffer=12, notFound=179"))
         assertTrue(summary.contains("last error=-3"))
     }
 }

@@ -92,7 +92,7 @@ kotlin {
 dependencies {
     "universalCompileOnly"(libs.xposed.legacy.api)
     "api102CompileOnly"(libs.libxposed.api)
-    // Billing 5.2.1 uses API v17 PRODUCT_DETAILS and ProxyBillingActivity directly without v6/v7 proxy changes.
+    // Billing 9.1.0 exposes QueryProductDetailsResult, UnfetchedProduct, ReplacementMode, and suspended subs while retaining ProxyBillingActivity.
     implementation(libs.play.billing)
     testImplementation(libs.junit)
 }

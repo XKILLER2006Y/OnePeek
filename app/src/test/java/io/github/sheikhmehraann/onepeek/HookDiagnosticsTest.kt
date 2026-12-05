@@ -18,11 +18,13 @@ class HookDiagnosticsTest {
         HookDiagnostics.recordHookInstalled("onepeek.activity.resume")
         HookDiagnostics.recordHookFailed("onepeek.bundle.details", "NoSuchMethodException")
         HookDiagnostics.recordActivityAttached("com.google.android.apps.subscriptions.red.main.MainActivity")
+        HookDiagnostics.recordBillingCountry("in")
         HookDiagnostics.recordScanSummary("Quick Scan: 2/2 batches OK | 28/28 SKUs, 14 products, 25 offers")
         HookDiagnostics.recordLastCheckout("g1.5tb.ai.12months_eft: code=0 (active=1)")
 
         assertEquals(listOf("onepeek.activity.resume"), HookDiagnostics.installedHooks())
         assertEquals(mapOf("onepeek.bundle.details" to "NoSuchMethodException"), HookDiagnostics.failedHooks())
+        assertEquals("IN", HookDiagnostics.currentBillingCountry())
 
         val report = HookDiagnostics.formatReport(
             moduleVersion = "0.7.0-beta.1 (abc1234)",
@@ -35,6 +37,7 @@ class HookDiagnosticsTest {
         assertTrue(report.contains("universal-api82"))
         assertTrue(report.contains("XposedBridge API 93"))
         assertTrue(report.contains("1.336.1024043136 (682232)"))
+        assertTrue(report.contains("Play billing country: IN"))
         assertTrue(report.contains("onepeek.activity.resume"))
         assertTrue(report.contains("onepeek.bundle.details: NoSuchMethodException"))
         assertTrue(report.contains("MainActivity"))

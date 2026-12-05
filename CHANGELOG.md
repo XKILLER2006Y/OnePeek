@@ -2,6 +2,24 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.8.0-beta.1] - 2026-12-05
+
+Play Billing `9.1.0` client upgrade, `UnfetchedProduct` eligibility diagnostics, Play billing country readout, `CHARGE_FULL_PRICE` replacement default, suspended subscription visibility, and verified Google One `1.337.1029237232` hook parity with an expanded 277-SKU catalog.
+
+### Added
+
+- Upgraded the embedded Play Billing client from `5.2.1` to `9.1.0` (`PendingPurchasesParams` with one-time + prepaid plans enabled, `enableAutoServiceReconnection()`, `QueryProductDetailsResult`, and `AccountHint` bundle filter `playBillingLibraryVersion == "9.1.0"`). Because Google One `1.336` uses `9.2.0` and `1.337` uses `9.2.1`, `"9.1.0"` stays completely isolated from Google One's own bundles while preserving `ProxyBillingActivity` compatibility down to Google One `1.191`.
+- Surfaced `QueryProductDetailsResult.unfetchedProductList` status breakdowns in `ScanStats` and exported scan reports (`NO_ELIGIBLE_OFFER`, `PRODUCT_NOT_FOUND`, `INVALID_PRODUCT_ID_FORMAT`), plus a sample list of ineligible SKUs so users can separate account/region eligibility denials from retired catalog SKUs (`g1.20tb`, `g1.30tb`).
+- Added Play Billing `getBillingConfigAsync` country-code lookup (`Play billing country: ...`) to `HookDiagnostics`, **Active & Suspended Subscriptions**, and **Copy Report**.
+- Enabled `includeSuspendedSubscriptions(true)` in `QueryPurchasesParams` and surfaced `Suspended` state on Google One subscriptions alongside `PurchasesUpdatedListener` sub-response codes (`user_ineligible`, `insufficient_funds`) in `HookDiagnostics`.
+- Expanded `SkuCatalog` to 277 unique SKUs (`79` Ultra 5x/20x including `.m` and `g1.30tb.ai.12months_eft`, `69` AI Pro/Plus/Student including `g1.2tb.ai.9months_eft`, `g1.5tb.ai.6months_eft`, `g1.ai.2tb.12months_eft`, `g1.ai.5tb.12months_eft`, and `g1.gemini.2tb.12months_eft`, `114` Core Storage live-verified promo variants across `30gb`/`100gb`/`200gb`/`2tb`, and `15` Add-Ons including `g1.workspace_addon`, with **Quick Scan** expanded to 36 SKUs in 2 batches).
+
+### Changed
+
+- Migrated subscription replacement from deprecated `ProrationMode` to `SubscriptionUpdateParams.ReplacementMode` and placed `CHARGE_FULL_PRICE` (`Immediate and charge full price (Recommended)`) first in the replacement dialog to avoid plan-change rejections seen on promotional/zero-cost subscriptions under prorated modes.
+- Removed calls to `queryPurchaseHistoryAsync` / `QueryPurchaseHistoryParams` (dropped in Play Billing 8/9) and focused subscription inspection on `queryPurchasesAsync` (`includeSuspendedSubscriptions(true)`).
+- Updated `BatchPolicyTest`, `HookDiagnosticsTest`, `AccountHintTest`, and `SkuCatalogTest`.
+
 ## [0.7.2-beta.1] - 2026-11-29
 
 Post-checkout live status verifier, Play server purchase history inspection, server-gate offer labeling, and direct Google Payments Activity access to diagnose `0.00` refunds and mandate cancellations.

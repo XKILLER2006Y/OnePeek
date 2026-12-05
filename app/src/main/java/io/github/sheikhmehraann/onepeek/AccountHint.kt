@@ -13,7 +13,7 @@ internal object AccountHint {
 
     const val KEY_LIBRARY_VERSION = "playBillingLibraryVersion"
     const val KEY_ACCOUNT_NAME = "accountName"
-    const val MODULE_BILLING_LIBRARY_VERSION = "5.2.1"
+    const val MODULE_BILLING_LIBRARY_VERSION = "9.1.0"
 
     @Volatile
     private var observed: String? = null
