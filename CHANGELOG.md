@@ -2,6 +2,20 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.8.1-beta.1] - 2026-12-05
+
+Automatic 30s/85s post-checkout server-revocation monitoring, 15-month (`P15M`) Play checkout rejection warning, duplicate callback guard, and 19 additional live-verified promo and EFT SKUs (`296` total).
+
+### Added
+
+- Automatic post-checkout server verification checks scheduled at `30s` and `85s` after `BillingResponseCode.OK` inside **Post-Checkout Status**: refreshes live subscription status in place, notifies if Google One revokes the trial server-side (`0.00` refund), and logs `"revoked_server_side"` in `HookDiagnostics`.
+- Pre-checkout warning for 15-month (`P15M`) free offers, which Google Play commonly rejects at checkout launch.
+- Expanded `SkuCatalog` to 296 unique SKUs (`82` AI Pro/Plus/Student including `g1.2tb.ai.{12months,6months}_eft.{2,3}`, `g1.play.2tb.ai.subs_variant`, `g1.2tb.ai.annual.1y_ip_50p_ghostbusters`, `g1.2tb.ai.annual.1year_ip_40p_alien`, `g1.helium.{6months,3months}_eft`, `g1.helium.subs_variant`, `g1.helium.3months_ip_{90p.acq,85p,50p}`; `120` Core Storage including `g1.100gb.9months_eft`, `g1.{100gb,200gb,2tb}.3months_ip_75p`, `g1.2tb.3months_ip_90p.acq`, `g1.2tb.3months_ip_70p`).
+
+### Fixed
+
+- Guarded `handleCheckoutCallback` with `awaitingCheckoutCallback` so Play Billing `9.1.0`'s internal `LOCAL_BROADCAST_PURCHASES_UPDATED` receiver and OnePeek's fallback local receiver never open duplicate **Post-Checkout Status** dialogs or timers for the same checkout.
+
 ## [0.8.0-beta.1] - 2026-12-05
 
 Play Billing `9.1.0` client upgrade, `UnfetchedProduct` eligibility diagnostics, Play billing country readout, `CHARGE_FULL_PRICE` replacement default, suspended subscription visibility, and verified Google One `1.337.1029237232` hook parity with an expanded 277-SKU catalog.

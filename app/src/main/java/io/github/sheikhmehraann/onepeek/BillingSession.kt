@@ -45,6 +45,7 @@ internal class BillingSession(activity: Activity) {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var client: BillingClient? = null
     private var progressDialog: AlertDialog? = null
+    private var checkoutStatusDialog: AlertDialog? = null
     private var lastScanStats: ScanStats? = null
     private var localBillingReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
@@ -1026,6 +1027,9 @@ internal class BillingSession(activity: Activity) {
             if (offer.gate != OfferGate.STANDARD) {
                 append(text(activity, R.string.confirm_gate_warning, gateLabel(activity, offer.gate)))
             }
+            if (offer.phases.firstOrNull()?.billingPeriod?.trim() == "P15M") {
+                append(text(activity, R.string.confirm_p15m_note))
+            }
         }
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.confirm_title))
@@ -1388,6 +1392,7 @@ internal class BillingSession(activity: Activity) {
         requestId += 1
         awaitingCheckoutCallback = false
         dismissProgressDialog()
+        dismissCheckoutStatusDialog()
         return requestId
     }
 
@@ -1581,7 +1586,7 @@ internal class BillingSession(activity: Activity) {
         subResponseCode: Int = BillingClient.OnPurchasesUpdatedSubResponseCode.NO_APPLICABLE_SUB_RESPONSE_CODE,
         callbackPurchases: List<Purchase> = emptyList(),
     ) {
-        if (!isCurrent(id)) return
+        if (!isCurrent(id) || !awaitingCheckoutCallback) return
         awaitingCheckoutCallback = false
         val sku = lastLaunchedSku.orEmpty().ifBlank { "Google One" }
         toastShort(R.string.status_purchase_callback, responseCode)
@@ -1600,6 +1605,7 @@ internal class BillingSession(activity: Activity) {
         if (googleOneRecords.isNotEmpty()) {
             recordCheckoutOutcome(sku, googleOneRecords)
             showCheckoutStatusDialog(id, sku, googleOneRecords)
+            scheduleCheckoutWatch(id, sku, googleOneRecords.size)
             return
         }
         val activeClient = client
@@ -1607,11 +1613,61 @@ internal class BillingSession(activity: Activity) {
             queryGoogleOneRecords(activeClient, id) { _, records ->
                 recordCheckoutOutcome(sku, records)
                 showCheckoutStatusDialog(id, sku, records)
+                scheduleCheckoutWatch(id, sku, records.size)
             }
         } else {
             recordCheckoutOutcome(sku, emptyList())
             showCheckoutStatusDialog(id, sku, emptyList())
+            scheduleCheckoutWatch(id, sku, 0)
         }
+    }
+
+    private fun scheduleCheckoutWatch(id: Int, sku: String, initialActiveCount: Int) {
+        val hadActiveInitially = initialActiveCount > 0
+        for (delayMs in CHECKOUT_WATCH_DELAYS_MS) {
+            uiHandler.postDelayed(
+                {
+                    if (!isCurrent(id)) return@postDelayed
+                    val activity = activityRef.get() ?: return@postDelayed
+                    if (activity.isFinishing || activity.isDestroyed) return@postDelayed
+                    val billing = client
+                    if (billing == null || !billing.isReady) return@postDelayed
+                    queryGoogleOneRecords(billing, id) { ok, records ->
+                        if (!ok || !isCurrent(id)) return@queryGoogleOneRecords
+                        val matching = records.filter { sku in it.products }.ifEmpty { records }
+                        if (matching.isEmpty() && hadActiveInitially) {
+                            HookDiagnostics.recordLastCheckout("$sku: revoked_server_side after ${delayMs / 1000}s")
+                            toastLong(R.string.status_checkout_revoked, sku)
+                        } else {
+                            recordCheckoutOutcome(sku, records)
+                        }
+                        checkoutStatusDialog?.takeIf { it.isShowing }?.setMessage(
+                            formatCheckoutStatusMessage(activity, sku, records),
+                        )
+                    }
+                },
+                delayMs,
+            )
+        }
+    }
+
+    private fun formatCheckoutStatusMessage(
+        activity: Activity,
+        sku: String,
+        records: List<SubscriptionRecord>,
+    ): String {
+        val matching = records.filter { sku in it.products }.ifEmpty { records }
+        return if (matching.isNotEmpty()) {
+            val block = matching.joinToString("\n\n", transform = ::formatRecordBlock)
+            text(activity, R.string.checkout_status_active, accountSummary(activity), sku, block)
+        } else {
+            text(activity, R.string.checkout_status_missing, accountSummary(activity), sku)
+        }
+    }
+
+    private fun dismissCheckoutStatusDialog() {
+        runCatching { checkoutStatusDialog?.dismiss() }
+        checkoutStatusDialog = null
     }
 
     private fun recordCheckoutOutcome(sku: String, records: List<SubscriptionRecord>) {
@@ -1626,14 +1682,9 @@ internal class BillingSession(activity: Activity) {
         records: List<SubscriptionRecord>,
     ) {
         onUi(id) { activity ->
-            val matching = records.filter { sku in it.products }.ifEmpty { records }
-            val message = if (matching.isNotEmpty()) {
-                val block = matching.joinToString("\n\n", transform = ::formatRecordBlock)
-                text(activity, R.string.checkout_status_active, accountSummary(activity), sku, block)
-            } else {
-                text(activity, R.string.checkout_status_missing, accountSummary(activity), sku)
-            }
-            AlertDialog.Builder(activity)
+            dismissCheckoutStatusDialog()
+            val message = formatCheckoutStatusMessage(activity, sku, records)
+            checkoutStatusDialog = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.dialog_checkout_status_title))
                 .setMessage(message)
                 .setPositiveButton(text(activity, R.string.action_recheck)) { _, _ ->
@@ -1643,6 +1694,9 @@ internal class BillingSession(activity: Activity) {
                     openPaymentsActivity(activity)
                 }
                 .setNegativeButton(text(activity, R.string.action_close), null)
+                .setOnDismissListener {
+                    checkoutStatusDialog = null
+                }
                 .show()
         }
     }
@@ -1718,6 +1772,7 @@ internal class BillingSession(activity: Activity) {
         requestId += 1
         uiHandler.removeCallbacksAndMessages(null)
         dismissProgressDialog()
+        dismissCheckoutStatusDialog()
         unregisterLocalBillingReceiver()
         client?.endConnection()
         client = null
@@ -1731,5 +1786,6 @@ internal class BillingSession(activity: Activity) {
         const val ACCOUNT_STATE_AUTHORITY = "com.google.android.gms.auth.accountstate"
         const val PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions"
         const val PAYMENTS_ACTIVITY_URL = "https://pay.google.com"
+        val CHECKOUT_WATCH_DELAYS_MS = longArrayOf(30_000L, 85_000L)
     }
 }
