@@ -23,8 +23,10 @@ OnePeek adds a floating `Offers` button inside Google One that opens a fast cont
 │   ├── main/
 │   │   ├── java/io/github/sheikhmehraann/onepeek/
 │   │   │   ├── OverlayController.kt  # Edge-to-edge Offers pill, activity filter, shared hook callbacks
-│   │   │   ├── BillingSession.kt       # Menu, paced scanner, conflict/replacement checkout, subscriptions, sync
+│   │   │   ├── BillingSession.kt       # Menu, paced scanner, trial stacker, Plan A, checkout, sync
 │   │   │   ├── BatchPolicy.kt          # Bounded concurrency, transient retry backoff, scan statistics
+│   │   │   ├── TrialStackPolicy.kt     # Multi-trial cart selection, P15M exclusion, shortest-first ordering
+│   │   │   ├── PlanAPolicy.kt          # Billing 9.1.0 multi-line item replacement state machine and store
 │   │   │   ├── SubscriptionPolicy.kt   # Active Google One conflict detection and replacement eligibility checks
 │   │   │   ├── AccountHint.kt          # Multi-account Play Billing accountName observer & selector
 │   │   │   ├── SkuCatalog.kt           # 296-SKU catalog, Quick/Ultra/Full scan sets, live & custom SKUs
@@ -34,7 +36,7 @@ OnePeek adds a floating `Offers` button inside Google One that opens a fast cont
 │   │   └── res/                        # Vector launcher icon and English strings
 │   ├── universal/                      # Classic Xposed API 82/93 entry point (assets/xposed_init + xposedmodule)
 │   ├── api102/                         # Native libxposed API 102 entry point (META-INF/xposed/*)
-│   └── test/                           # JUnit 4 tests for AccountHint, BatchPolicy, HookDiagnostics, OfferPricing, SkuCatalog, SubscriptionPolicy
+│   └── test/                           # JUnit 4 tests for AccountHint, BatchPolicy, HookDiagnostics, OfferPricing, PlanAPolicy, SkuCatalog, SubscriptionPolicy, TrialStackPolicy
 ├── docs/architecture.md              # Flavor split, hook surface, billing engine, Google One 1.337 verification
 ├── CHANGELOG.md
 └── LICENSE
@@ -50,6 +52,8 @@ Google Play Billing has no "list all SKUs" RPC; Google One fetches plan SKUs dyn
    - **Ultra Plans & Trials Scan:** All 79 Google AI Ultra 5x (20 TB) and Ultra 20x (30 TB) SKUs (5 paced batches).
    - **Full Catalog Scan:** All 296 categorized SKUs across 17 paced batches.
    - **Add Custom SKU:** Query arbitrary SKUs or full `subs:com.google.android.apps.subscriptions.red:<sku>` doc IDs on demand.
+   - **Stack AI Pro Free Trials (1 Checkout):** Queries 18 candidate free-trial SKUs, filters to `$0` intro offers, excludes 15-month (`P15M`) offers rejected by Play, sorts shortest to longest, and launches all eligible items in one `BillingFlowParams` multi-item checkout.
+   - **Multi-Line Ultra (Plan A):** Guides the 3-stage Billing `9.1.0` item-level `SubscriptionProductReplacementParams` replacement flow (`g1.30gb + g1.workspace_addon` -> `g1.2tb.ai.annual`) with persistent per-account stage tracking and manual verification.
 3. **Dual-direction passive live SKU capture:** Hooks `android.os.Bundle.putStringArrayList` (`ITEM_ID_LIST` and `SKU_SERIALIZED_DOCID_LIST`) and `android.os.Bundle.getStringArrayList` (`DETAILS_LIST` and `UNFETCHED_PRODUCT_LIST`) in isolated `try/catch` guards to record server-pushed SKUs without touching obfuscated Google One classes.
 4. **Multi-account Play Billing binding:** Hooks `android.os.BaseBundle.putString` to observe the active `accountName` Google One sends to Google Play and attaches it to OnePeek's Billing `9.1.0` requests (`playBillingLibraryVersion == "9.1.0"`). Switch accounts directly from the main menu or inside the Offer List.
 5. **Active & suspended subscriptions, unfetched eligibility stats, country readout & auto-monitored checkout:** Inspect current and suspended Google One Play Billing subscriptions (`queryPurchasesAsync` with `includeSuspendedSubscriptions(true)`), surface `UnfetchedProduct` denials (`NO_ELIGIBLE_OFFER` vs `PRODUCT_NOT_FOUND`) and the active Play Billing country (`getBillingConfigAsync`), jump straight to **Payments Activity** (`https://pay.google.com`) or **Play Subscriptions**, automatically re-verify post-checkout status at `30s` and `85s` (plus one-tap **Recheck Status**) to detect server-side `0.00` revocations, or tap **Diagnostics & Last Report** (or long-press the `Offers` pill) to copy full hook health, framework API version, host version, billing country, account state, last scan stats, and last checkout outcome (`OnPurchasesUpdatedSubResponseCode` included).

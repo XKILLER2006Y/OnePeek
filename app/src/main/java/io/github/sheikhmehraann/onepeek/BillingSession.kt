@@ -53,6 +53,8 @@ internal class BillingSession(activity: Activity) {
     private var suspendedTokens: Set<String> = emptySet()
     private var cachedCountryCode: String? = null
     private var lastNoOfferSkus: List<String> = emptyList()
+    private val planAStore = PlanAStateStore(activity.applicationContext)
+    private var pendingPlanASpec: PlanACheckoutSpec? = null
 
     @Volatile
     private var requestId = 0
@@ -149,6 +151,8 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.menu_quick_scan, quickSkus.size),
             text(activity, R.string.menu_ultra_scan, ultraSkus.size),
             text(activity, R.string.menu_full_scan, allSkus.size),
+            text(activity, R.string.menu_stack_trials),
+            text(activity, R.string.menu_plan_a),
             text(activity, R.string.menu_custom_sku),
             text(activity, R.string.menu_account, accountSummary(activity)),
             text(activity, R.string.menu_subscriptions),
@@ -161,10 +165,12 @@ internal class BillingSession(activity: Activity) {
                     0 -> scanSkus(quickSkus, text(activity, R.string.scan_label_quick))
                     1 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
                     2 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
-                    3 -> showCustomSkuDialog(activity)
-                    4 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
-                    5 -> queryActiveSubscriptions()
-                    6 -> showDiagnostics()
+                    3 -> startTrialStackFlow()
+                    4 -> showPlanAMenu()
+                    5 -> showCustomSkuDialog(activity)
+                    6 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    7 -> queryActiveSubscriptions()
+                    8 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -1317,23 +1323,411 @@ internal class BillingSession(activity: Activity) {
                     .build()
                 paramsBuilder.setSubscriptionUpdateParams(updateParams)
             }
-            ensureLocalBillingReceiver(activity)
-            lastLaunchedSku = offer.product.productId
-            awaitingCheckoutCallback = true
-            val result = billing.launchBillingFlow(activity, paramsBuilder.build())
-            if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                awaitingCheckoutCallback = false
-                HookDiagnostics.recordLastCheckout("${offer.product.productId}: launch_code=${result.responseCode}")
-                showErrorDialog(
-                    id,
-                    text(activity, R.string.error_checkout_failed, result.responseCode, result.debugMessage),
-                )
-            }
+            executeBillingFlow(activity, billing, id, offer.product.productId, paramsBuilder.build())
         } catch (t: Throwable) {
             awaitingCheckoutCallback = false
             Log.e(TAG, "launchBillingFlow threw", t)
             showErrorDialog(id, text(activity, R.string.error_checkout_exception, t.javaClass.simpleName))
         }
+    }
+
+    private fun executeBillingFlow(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        skuLabel: String,
+        params: BillingFlowParams,
+    ) {
+        ensureLocalBillingReceiver(activity)
+        lastLaunchedSku = skuLabel
+        awaitingCheckoutCallback = true
+        val result = billing.launchBillingFlow(activity, params)
+        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+            awaitingCheckoutCallback = false
+            pendingPlanASpec = null
+            HookDiagnostics.recordLastCheckout("$skuLabel: launch_code=${result.responseCode}")
+            showErrorDialog(
+                id,
+                text(activity, R.string.error_checkout_failed, result.responseCode, result.debugMessage),
+            )
+        }
+    }
+
+    private fun querySingleBatchProducts(
+        billing: BillingClient,
+        id: Int,
+        skus: List<String>,
+        onSuccess: (List<ProductDetails>) -> Unit,
+    ) {
+        val activity = activityRef.get() ?: return
+        val done = AtomicBoolean(false)
+        val watchdog = Runnable {
+            if (!done.compareAndSet(false, true)) return@Runnable
+            showErrorDialog(id, text(activity, R.string.error_query_timeout))
+        }
+        uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
+        try {
+            val productList = skus.distinct().map { sku ->
+                QueryProductDetailsParams.Product.newBuilder()
+                    .setProductId(sku)
+                    .setProductType(BillingClient.ProductType.SUBS)
+                    .build()
+            }
+            val params = QueryProductDetailsParams.newBuilder()
+                .setProductList(productList)
+                .build()
+            billing.queryProductDetailsAsync(
+                params,
+                ProductDetailsResponseListener { result, queryResult ->
+                    uiHandler.post {
+                        if (!done.compareAndSet(false, true)) return@post
+                        uiHandler.removeCallbacks(watchdog)
+                        if (!isCurrent(id)) return@post
+                        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                            showErrorDialog(
+                                id,
+                                text(activity, R.string.error_query_failed, result.responseCode, result.debugMessage),
+                            )
+                            return@post
+                        }
+                        onSuccess(queryResult.productDetailsList)
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            if (done.compareAndSet(false, true)) {
+                uiHandler.removeCallbacks(watchdog)
+                showErrorDialog(id, text(activity, R.string.error_query_exception, t.javaClass.simpleName))
+            }
+        }
+    }
+
+    private fun startTrialStackFlow() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_trial_stack)
+
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, currentId, TrialStackPolicy.candidateSkus) { products ->
+                    val productMap = products.associateBy { it.productId }
+                    val candidates = buildList {
+                        for (product in products) {
+                            for (offer in product.subscriptionOfferDetails.orEmpty()) {
+                                val firstPhase = offer.pricingPhases.pricingPhaseList.firstOrNull() ?: continue
+                                add(
+                                    TrialStackCandidate(
+                                        productId = product.productId,
+                                        offerId = offer.offerId,
+                                        basePlanId = offer.basePlanId,
+                                        offerToken = offer.offerToken,
+                                        period = firstPhase.billingPeriod,
+                                        firstPhaseAmountMicros = firstPhase.priceAmountMicros,
+                                        months = TrialStackPolicy.periodToMonths(firstPhase.billingPeriod),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    val selection = TrialStackPolicy.select(candidates)
+                    onUi(currentId) { currentActivity ->
+                        showTrialStackDialog(currentActivity, currentId, billing, productMap, selection)
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun showTrialStackDialog(
+        activity: Activity,
+        id: Int,
+        billing: BillingClient,
+        productMap: Map<String, ProductDetails>,
+        selection: TrialStackSelection,
+    ) {
+        if (selection.included.isEmpty()) {
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.menu_stack_trials))
+                .setMessage(text(activity, R.string.stack_dialog_empty, accountSummary(activity)))
+                .setPositiveButton(text(activity, R.string.action_ok), null)
+                .show()
+            return
+        }
+        val lines = selection.included.mapIndexed { index, item ->
+            val offerLabel = item.offerId ?: item.basePlanId
+            "${index + 1}. ${item.productId} ($offerLabel, ${item.period})"
+        }.joinToString("\n")
+        val excludedNote = if (selection.excludedP15m.isEmpty()) {
+            ""
+        } else {
+            text(activity, R.string.stack_p15m_excluded, selection.excludedP15m.joinToString(", ") { it.productId })
+        }
+        val message = text(
+            activity,
+            R.string.stack_dialog_summary,
+            accountSummary(activity),
+            selection.included.size,
+            lines,
+            excludedNote,
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.stack_dialog_title, selection.included.size))
+            .setMessage(message)
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                if (isCurrent(id)) launchTrialStackCheckout(activity, billing, id, productMap, selection.included)
+            }
+            .show()
+    }
+
+    private fun launchTrialStackCheckout(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        items: List<TrialStackCandidate>,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        if (!billing.isReady) {
+            showErrorDialog(id, text(activity, R.string.error_disconnected))
+            return
+        }
+        val paramsList = items.mapNotNull { candidate ->
+            val product = productMap[candidate.productId] ?: return@mapNotNull null
+            BillingFlowParams.ProductDetailsParams.newBuilder()
+                .setProductDetails(product)
+                .setOfferToken(candidate.offerToken)
+                .build()
+        }
+        if (paramsList.size != items.size) {
+            showErrorDialog(id, text(activity, R.string.error_offer_unavailable))
+            return
+        }
+        try {
+            val flowParams = BillingFlowParams.newBuilder()
+                .setProductDetailsParamsList(paramsList)
+                .build()
+            val label = "stack:${items.size}_trials"
+            executeBillingFlow(activity, billing, id, label, flowParams)
+        } catch (t: Throwable) {
+            awaitingCheckoutCallback = false
+            Log.e(TAG, "Trial stack launch threw", t)
+            showErrorDialog(id, text(activity, R.string.error_checkout_exception, t.javaClass.simpleName))
+        }
+    }
+
+    private fun showPlanAMenu() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        val state = planAStore.load(AccountHint.effectiveAccount)
+        val stageText = state.lastStage.ifBlank { "-" }
+        val linesText = state.products.joinToString(", ").ifBlank { "-" }
+        val entries = arrayOf(
+            text(activity, R.string.plan_a_stage_initial),
+            text(activity, R.string.plan_a_stage_add_ultra),
+            text(activity, R.string.plan_a_stage_strip_base),
+            text(activity, R.string.plan_a_verify),
+            text(activity, R.string.plan_a_reset),
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.plan_a_title))
+            .setMessage(text(activity, R.string.plan_a_state_summary, accountSummary(activity), stageText, linesText))
+            .setItems(entries) { _, index ->
+                when (index) {
+                    0 -> startPlanAStage(PlanAPolicy.STAGE_INITIAL)
+
+                    1 -> startPlanAStage(PlanAPolicy.STAGE_ADD_ULTRA)
+
+                    2 -> startPlanAStage(PlanAPolicy.STAGE_STRIP_BASE)
+
+                    3 -> verifyPlanAActiveState()
+
+                    4 -> {
+                        planAStore.reset()
+                        toastShort(R.string.plan_a_reset_done)
+                    }
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_close), null)
+            .show()
+    }
+
+    private fun startPlanAStage(stage: String) {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        val state = planAStore.load(AccountHint.effectiveAccount)
+        try {
+            PlanAPolicy.validateStage(stage, state)
+        } catch (_: PlanAException) {
+            showErrorDialog(requestId, text(activity, R.string.plan_a_error_state))
+            return
+        }
+
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_trial_stack)
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, currentId, PlanAPolicy.productsForStage(stage)) { products ->
+                    val productMap = products.associateBy { it.productId }
+                    val snapshots = buildList {
+                        for (product in products) {
+                            for (offer in product.subscriptionOfferDetails.orEmpty()) {
+                                val entry = buildOfferEntry(product, offer)
+                                add(PlanAOfferSnapshot(product.productId, offer.offerToken, entry.phases))
+                            }
+                        }
+                    }
+                    val spec = try {
+                        PlanAPolicy.buildCheckoutSpec(stage, snapshots, state)
+                    } catch (err: PlanAException) {
+                        val msgRes = if (err.reason == PlanAException.Reason.MISSING_OFFER) {
+                            R.string.plan_a_error_offer
+                        } else {
+                            R.string.plan_a_error_state
+                        }
+                        showErrorDialog(currentId, text(activity, msgRes))
+                        return@querySingleBatchProducts
+                    }
+                    onUi(currentId) { currentActivity ->
+                        confirmPlanACheckout(currentActivity, billing, currentId, productMap, spec)
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun confirmPlanACheckout(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        spec: PlanACheckoutSpec,
+    ) {
+        val itemSummary = spec.items.mapIndexed { index, item ->
+            val desc = when {
+                item.keep -> "keep existing"
+                item.replaceFrom != null -> "replace ${item.replaceFrom} (without proration)"
+                else -> "new regular line"
+            }
+            "${index + 1}. ${item.productId} ($desc)"
+        }.joinToString("\n")
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.plan_a_confirm_title))
+            .setMessage(text(activity, R.string.plan_a_confirm_message, accountSummary(activity), spec.stage, itemSummary))
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                if (isCurrent(id)) launchPlanAFlow(activity, billing, id, productMap, spec)
+            }
+            .show()
+    }
+
+    private fun launchPlanAFlow(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        spec: PlanACheckoutSpec,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        if (!billing.isReady) {
+            showErrorDialog(id, text(activity, R.string.error_disconnected))
+            return
+        }
+        val paramsList = spec.items.mapNotNull { item ->
+            val product = productMap[item.productId] ?: return@mapNotNull null
+            val itemBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
+                .setProductDetails(product)
+            if (item.keep) {
+                val replacement = BillingFlowParams.ProductDetailsParams.SubscriptionProductReplacementParams.newBuilder()
+                    .setOldProductId(item.productId)
+                    .setReplacementMode(
+                        BillingFlowParams.ProductDetailsParams.SubscriptionProductReplacementParams.ReplacementMode.KEEP_EXISTING,
+                    )
+                    .build()
+                itemBuilder.setSubscriptionProductReplacementParams(replacement)
+            } else {
+                itemBuilder.setOfferToken(item.offerToken)
+                if (item.replaceFrom != null) {
+                    val replacement = BillingFlowParams.ProductDetailsParams.SubscriptionProductReplacementParams.newBuilder()
+                        .setOldProductId(item.replaceFrom)
+                        .setReplacementMode(item.replacementMode)
+                        .build()
+                    itemBuilder.setSubscriptionProductReplacementParams(replacement)
+                }
+            }
+            itemBuilder.build()
+        }
+        if (paramsList.size != spec.items.size) {
+            showErrorDialog(id, text(activity, R.string.plan_a_error_offer))
+            return
+        }
+        try {
+            val flowBuilder = BillingFlowParams.newBuilder()
+                .setProductDetailsParamsList(paramsList)
+            if (spec.oldToken.isNotBlank()) {
+                val updateParams = BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                    .setOldPurchaseToken(spec.oldToken)
+                    .build()
+                flowBuilder.setSubscriptionUpdateParams(updateParams)
+            }
+            pendingPlanASpec = spec
+            executeBillingFlow(activity, billing, id, "planA:${spec.stage}", flowBuilder.build())
+        } catch (t: Throwable) {
+            pendingPlanASpec = null
+            awaitingCheckoutCallback = false
+            Log.e(TAG, "Plan A launch threw", t)
+            showErrorDialog(id, text(activity, R.string.error_checkout_exception, t.javaClass.simpleName))
+        }
+    }
+
+    private fun verifyPlanAActiveState() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        AccountHint.load(activity.applicationContext)
+        val currentId = startNewRequest()
+        val state = planAStore.load(AccountHint.effectiveAccount)
+        val targetStage = when (state.lastStage) {
+            PlanAPolicy.STAGE_INITIAL -> PlanAPolicy.STAGE_ADD_ULTRA
+            PlanAPolicy.STAGE_ADD_ULTRA -> PlanAPolicy.STAGE_STRIP_BASE
+            else -> PlanAPolicy.STAGE_INITIAL
+        }
+        toastShort(R.string.status_rechecking)
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            onReady = { billing ->
+                queryGoogleOneRecords(billing, currentId) { ok, records ->
+                    if (!ok || !isCurrent(currentId)) return@queryGoogleOneRecords
+                    val match = PlanAPolicy.selectCompletedPurchase(targetStage, records, state.latestToken)
+                    if (match != null) {
+                        planAStore.save(AccountHint.effectiveAccount, match, emptyMap(), targetStage)
+                        toastLong(R.string.plan_a_verified, targetStage)
+                    } else {
+                        toastLong(R.string.plan_a_not_verified, targetStage)
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
     }
 
     private fun showProgressDialog(
@@ -1391,6 +1785,7 @@ internal class BillingSession(activity: Activity) {
     private fun startNewRequest(): Int {
         requestId += 1
         awaitingCheckoutCallback = false
+        pendingPlanASpec = null
         dismissProgressDialog()
         dismissCheckoutStatusDialog()
         return requestId
@@ -1674,6 +2069,12 @@ internal class BillingSession(activity: Activity) {
         val ackCount = records.count { it.isAcknowledged }
         val orderHint = records.firstOrNull { it.orderId.isNotBlank() }?.orderId?.let { ", order=$it" }.orEmpty()
         HookDiagnostics.recordLastCheckout("$sku: code=0 (active=${records.size}, ack=$ackCount$orderHint)")
+        val spec = pendingPlanASpec ?: return
+        val state = planAStore.load(AccountHint.effectiveAccount)
+        val match = PlanAPolicy.selectCompletedPurchase(spec.stage, records, state.latestToken) ?: return
+        val offerTokens = spec.items.associate { it.productId to it.offerToken }
+        planAStore.save(AccountHint.effectiveAccount, match, offerTokens, spec.stage)
+        pendingPlanASpec = null
     }
 
     private fun showCheckoutStatusDialog(
@@ -1765,6 +2166,7 @@ internal class BillingSession(activity: Activity) {
     fun close() {
         closed = true
         awaitingCheckoutCallback = false
+        pendingPlanASpec = null
         lastLaunchedSku = null
         suspendedTokens = emptySet()
         cachedCountryCode = null

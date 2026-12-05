@@ -2,6 +2,16 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.9.0-beta.1] - 2026-12-05
+
+Single-checkout AI Pro free-trial cart stacking (`TrialStackPolicy`) and Billing 9.1.0 multi-line item-level subscription replacement (`PlanAPolicy` / `SubscriptionProductReplacementParams`).
+
+### Added
+
+- **Stack AI Pro Free Trials (1 Checkout)** (`TrialStackPolicy` + `TrialStackPolicyTest`): queries the 18 candidate free-trial SKUs, retains `$0` free-intro offers, automatically excludes 15-month (`P15M`) offers rejected by Play, deduplicates by longest offer per SKU, sorts shortest to longest, and launches a single Google Play `BillingFlowParams` multi-item checkout (`$0` due today, queued as back-to-back renewals) after manual review and confirmation.
+- **Multi-Line Ultra (Plan A)** (`PlanAPolicy` + `PlanAStateStore` + `PlanAPolicyTest`): implements Play Billing `9.1.0` item-level subscription replacement (`SubscriptionProductReplacementParams` with `KEEP_EXISTING` and `WITHOUT_PRORATION`) across `g1.30gb + g1.workspace_addon` -> `g1.30gb + g1.2tb.ai.annual` -> `g1.2tb.ai.annual`, with persistent stage state, active subscription verification, and explicit confirmation on every stage.
+- Shared `executeBillingFlow` checkout launcher across single-SKU, multi-trial cart stack, and multi-line replacement flows.
+
 ## [0.8.1-beta.1] - 2026-12-05
 
 Automatic 30s/85s post-checkout server-revocation monitoring, 15-month (`P15M`) Play checkout rejection warning, duplicate callback guard, and 19 additional live-verified promo and EFT SKUs (`296` total).
