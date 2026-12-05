@@ -789,7 +789,8 @@ internal class BillingSession(activity: Activity) {
             FilterMode.ALL -> text(activity, R.string.dialog_all_count, allOffers.size, allOffers.count { it.isFreeIntro }) + suffix
         }
 
-        AlertDialog.Builder(activity)
+        val stackSelection = TrialStackPolicy.select(toTrialStackCandidates(allOffers))
+        val dialogBuilder = AlertDialog.Builder(activity)
             .setTitle(title)
             .setItems(visible.map { it.rowLabel(activity) }.toTypedArray()) { _, index ->
                 if (isCurrent(id)) {
@@ -799,11 +800,22 @@ internal class BillingSession(activity: Activity) {
             .setPositiveButton(text(activity, R.string.action_filter)) { _, _ ->
                 if (isCurrent(id)) showFilterPicker(activity, id, allOffers, effectiveMode)
             }
-            .setNeutralButton(text(activity, R.string.action_add_sku)) { _, _ ->
+            .setNegativeButton(text(activity, R.string.action_close), null)
+        if (stackSelection.included.size >= 2) {
+            dialogBuilder.setNeutralButton(text(activity, R.string.action_stack_trials)) { _, _ ->
+                if (isCurrent(id)) {
+                    val productMap = allOffers.associate { it.product.productId to it.product }
+                    showTrialStackPicker(activity, id, productMap, stackSelection) {
+                        scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
+                    }
+                }
+            }
+        } else {
+            dialogBuilder.setNeutralButton(text(activity, R.string.action_add_sku)) { _, _ ->
                 if (isCurrent(id)) showCustomSkuDialog(activity)
             }
-            .setNegativeButton(text(activity, R.string.action_close), null)
-            .show()
+        }
+        dialogBuilder.show()
     }
 
     private fun showFilterPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>, current: FilterMode) {
@@ -867,6 +879,7 @@ internal class BillingSession(activity: Activity) {
         allOffers: List<OfferEntry>,
         mode: FilterMode,
         rescanOnSelect: Boolean,
+        onAccountSelected: (() -> Unit)? = null,
     ) {
         val accounts = AccountHint.googleAccounts(activity)
         val observed = AccountHint.observedAccount
@@ -884,11 +897,15 @@ internal class BillingSession(activity: Activity) {
                 dialog.dismiss()
                 if (!isCurrent(id)) return@setSingleChoiceItems
                 AccountHint.select(activity, if (index == 0) null else accounts[index - 1])
+                client?.endConnection()
+                client = null
                 suspendedTokens = emptySet()
                 cachedCountryCode = null
                 lastNoOfferSkus = emptyList()
                 toastShort(R.string.status_account_saved, accountSummary(activity))
-                if (rescanOnSelect) {
+                if (onAccountSelected != null) {
+                    onAccountSelected()
+                } else if (rescanOnSelect) {
                     scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
                 }
             }
@@ -1402,6 +1419,23 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
+    private fun toTrialStackCandidates(entries: List<OfferEntry>): List<TrialStackCandidate> = entries.mapNotNull { entry ->
+        val firstPhase = entry.phases.firstOrNull() ?: return@mapNotNull null
+        val recurringPhase = entry.phases.lastOrNull() ?: firstPhase
+        TrialStackCandidate(
+            productId = entry.product.productId,
+            offerId = entry.details.offerId,
+            basePlanId = entry.details.basePlanId,
+            offerToken = entry.details.offerToken,
+            period = firstPhase.billingPeriod,
+            firstPhaseAmountMicros = firstPhase.amountMicros,
+            months = TrialStackPolicy.periodToMonths(firstPhase.billingPeriod),
+            recurringPeriod = recurringPhase.billingPeriod,
+            isAutoRenewing = recurringPhase.recurrenceMode == OfferPhase.RECURRENCE_INFINITE,
+            hasInstallmentPlan = entry.rawMeta.hasInstallmentPlan,
+        )
+    }
+
     private fun startTrialStackFlow() {
         if (closed) return
         val activity = activityRef.get() ?: return
@@ -1416,27 +1450,16 @@ internal class BillingSession(activity: Activity) {
             onReady = { billing ->
                 querySingleBatchProducts(billing, currentId, TrialStackPolicy.candidateSkus) { products ->
                     val productMap = products.associateBy { it.productId }
-                    val candidates = buildList {
-                        for (product in products) {
-                            for (offer in product.subscriptionOfferDetails.orEmpty()) {
-                                val firstPhase = offer.pricingPhases.pricingPhaseList.firstOrNull() ?: continue
-                                add(
-                                    TrialStackCandidate(
-                                        productId = product.productId,
-                                        offerId = offer.offerId,
-                                        basePlanId = offer.basePlanId,
-                                        offerToken = offer.offerToken,
-                                        period = firstPhase.billingPeriod,
-                                        firstPhaseAmountMicros = firstPhase.priceAmountMicros,
-                                        months = TrialStackPolicy.periodToMonths(firstPhase.billingPeriod),
-                                    ),
-                                )
-                            }
+                    val entries = products.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
                         }
                     }
-                    val selection = TrialStackPolicy.select(candidates)
+                    val selection = TrialStackPolicy.select(toTrialStackCandidates(entries))
                     onUi(currentId) { currentActivity ->
-                        showTrialStackDialog(currentActivity, currentId, billing, productMap, selection)
+                        showTrialStackPicker(currentActivity, currentId, productMap, selection) {
+                            startTrialStackFlow()
+                        }
                     }
                 }
             },
@@ -1446,45 +1469,146 @@ internal class BillingSession(activity: Activity) {
         )
     }
 
-    private fun showTrialStackDialog(
+    private fun showTrialStackPicker(
         activity: Activity,
         id: Int,
-        billing: BillingClient,
         productMap: Map<String, ProductDetails>,
         selection: TrialStackSelection,
+        onRescanAccount: () -> Unit,
     ) {
         if (selection.included.isEmpty()) {
             AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.menu_stack_trials))
                 .setMessage(text(activity, R.string.stack_dialog_empty, accountSummary(activity)))
-                .setPositiveButton(text(activity, R.string.action_ok), null)
+                .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_ok), null)
                 .show()
             return
         }
-        val lines = selection.included.mapIndexed { index, item ->
+        val items = selection.included
+        val checked = BooleanArray(items.size) { index ->
+            items[index].productId in selection.defaultSelectedProductIds
+        }
+        val labels = items.map { item ->
+            val tag = when {
+                "student" in item.productId.lowercase() -> " [student]"
+                "subs_variant" in item.productId.lowercase() -> " [subs_variant]"
+                item.productId !in selection.defaultSelectedProductIds -> " [extra]"
+                else -> ""
+            }
+            "${item.productId} | ${item.period} -> ${item.recurringPeriod}$tag"
+        }.toTypedArray()
+
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.stack_picker_title, items.size, selection.targetRecurringPeriod))
+            .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
+                checked[index] = isChecked
+            }
+            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+                if (!isCurrent(id)) return@setPositiveButton
+                val picked = items.filterIndexed { index, _ -> checked[index] }
+                if (picked.isEmpty()) {
+                    toastShort(R.string.stack_none_selected)
+                    showTrialStackPicker(activity, id, productMap, selection, onRescanAccount)
+                } else {
+                    checkActiveAndConfirmTrialStack(activity, id, productMap, picked, selection, onRescanAccount)
+                }
+            }
+            .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                if (isCurrent(id)) {
+                    showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun checkActiveAndConfirmTrialStack(
+        activity: Activity,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        picked: List<TrialStackCandidate>,
+        selection: TrialStackSelection,
+        onRescanAccount: () -> Unit,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        withReadyBilling(activity, id) { billing ->
+            queryGoogleOneRecords(billing, id) { ok, records ->
+                onUi(id) { currentActivity ->
+                    if (ok && records.isNotEmpty()) {
+                        val existingSummary = records.joinToString("\n") { "- ${formatRecordLabel(it)}" }
+                        AlertDialog.Builder(currentActivity)
+                            .setTitle(text(currentActivity, R.string.stack_conflict_title))
+                            .setMessage(text(currentActivity, R.string.stack_conflict_message, accountSummary(currentActivity), existingSummary))
+                            .setPositiveButton(text(currentActivity, R.string.action_account)) { _, _ ->
+                                if (isCurrent(id)) {
+                                    showAccountPicker(currentActivity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                                }
+                            }
+                            .setNeutralButton(text(currentActivity, R.string.action_manage_play)) { _, _ ->
+                                openPlaySubscriptions(currentActivity)
+                            }
+                            .setNegativeButton(text(currentActivity, R.string.action_new_anyway)) { _, _ ->
+                                if (isCurrent(id)) showTrialStackConfirmDialog(currentActivity, billing, id, productMap, picked, selection, onRescanAccount)
+                            }
+                            .show()
+                    } else {
+                        showTrialStackConfirmDialog(currentActivity, billing, id, productMap, picked, selection, onRescanAccount)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showTrialStackConfirmDialog(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        picked: List<TrialStackCandidate>,
+        selection: TrialStackSelection,
+        onRescanAccount: () -> Unit,
+    ) {
+        val lines = picked.mapIndexed { index, item ->
             val offerLabel = item.offerId ?: item.basePlanId
-            "${index + 1}. ${item.productId} ($offerLabel, ${item.period})"
+            "${index + 1}. ${item.productId} ($offerLabel, ${item.period} -> ${item.recurringPeriod})"
         }.joinToString("\n")
-        val excludedNote = if (selection.excludedP15m.isEmpty()) {
-            ""
-        } else {
-            text(activity, R.string.stack_p15m_excluded, selection.excludedP15m.joinToString(", ") { it.productId })
+        val notes = buildString {
+            if (selection.excludedP15m.isNotEmpty()) {
+                append(text(activity, R.string.stack_p15m_excluded, selection.excludedP15m.joinToString(", ") { it.productId }))
+            }
+            if (selection.excludedIncompatible.isNotEmpty()) {
+                append(text(activity, R.string.stack_incompatible_excluded, selection.excludedIncompatible.joinToString(", ")))
+            }
+            val selected = AccountHint.selectedAccount
+            val observed = AccountHint.observedAccount
+            if (selected != null && observed != null && selected != observed) {
+                append(text(activity, R.string.stack_account_mismatch_note, selected, observed))
+            }
         }
         val message = text(
             activity,
             R.string.stack_dialog_summary,
             accountSummary(activity),
-            selection.included.size,
+            picked.size,
+            selection.targetRecurringPeriod,
             lines,
-            excludedNote,
+            notes,
         )
         AlertDialog.Builder(activity)
-            .setTitle(text(activity, R.string.stack_dialog_title, selection.included.size))
+            .setTitle(text(activity, R.string.stack_dialog_title, picked.size))
             .setMessage(message)
-            .setNegativeButton(text(activity, R.string.action_cancel), null)
             .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
-                if (isCurrent(id)) launchTrialStackCheckout(activity, billing, id, productMap, selection.included)
+                if (isCurrent(id)) launchTrialStackCheckout(activity, billing, id, productMap, picked)
             }
+            .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
+                if (isCurrent(id)) showTrialStackPicker(activity, id, productMap, selection, onRescanAccount)
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
             .show()
     }
 

@@ -2,6 +2,21 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.9.1-beta.1] - 2026-12-05
+
+Multi-line Play Billing compatibility filtering, interactive checkbox trial stacker, active-subscription conflict check, multi-account BillingClient disconnect fix, and stack-from-any-scan support.
+
+### Fixed
+
+- Enforced Google Play's multi-line subscription compatibility rules in `TrialStackPolicy`: all stacked items must be auto-renewing (`RECURRENCE_INFINITE`), non-installment, and share the same recurring billing period (`P1M` monthly preferred), preventing mixed `P1M`/`P1Y` or prepaid/installment carts from triggering `"The selected items cannot be purchased together"`.
+- Pre-selected only the verified Core 7 monthly AI Pro trials (`g1.2tb.ai.{2,3,4,6,12,18}months_eft` + `g1.play.2tb.ai`) by default in the stack picker while leaving high-conflict SKUs (`student`, `subs_variant`, `5tb`, `30tb`, extra pools) unchecked so users can toggle individual items with checkboxes instead of failing the entire cart.
+- Closed and reset `BillingClient` immediately upon switching accounts in `showAccountPicker` so subsequent stack/checkout flows never reuse a connection bound to the previous email, and added an active-subscription pre-check + account-mismatch notice before multi-trial checkout.
+
+### Added
+
+- Interactive multi-select checkbox picker (`Select Trials to Stack`) with an in-dialog **Account** switch/rescan shortcut and **Back** navigation from confirmation to adjust selections.
+- **Stack Trials** shortcut directly inside **Offer List** whenever any scan (`Quick`, `Ultra`, `Full`, or `Custom`) returns two or more compatible `$0` free trials (enabling multi-trial cart checkout across AI Plus/Helium and core storage tiers as well).
+
 ## [0.9.0-beta.1] - 2026-12-05
 
 Single-checkout AI Pro free-trial cart stacking (`TrialStackPolicy`) and Billing 9.1.0 multi-line item-level subscription replacement (`PlanAPolicy` / `SubscriptionProductReplacementParams`).

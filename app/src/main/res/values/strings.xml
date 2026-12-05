@@ -15,10 +15,16 @@
     <string name="menu_subscriptions">Active &amp; Suspended Subscriptions</string>
     <string name="menu_diagnostics">Diagnostics &amp; Last Report</string>
     <string name="status_querying_trial_stack">Scanning free-trial SKUs for stack checkout...</string>
+    <string name="stack_picker_title">Select Trials to Stack (%1$d | %2$s)</string>
+    <string name="stack_none_selected">Select at least one trial to open checkout.</string>
     <string name="stack_dialog_title">Stack Free Trials (%1$d in 1 Checkout)</string>
     <string name="stack_dialog_empty">No stackable $0 free-trial offers were returned for %1$s.</string>
-    <string name="stack_dialog_summary">Account: %1$s\nEligible $0 trials: %2$d (shortest to longest, $0 today)\n\n%3$s%4$s\n\nGoogle Play queues these as back-to-back renewals (not summed concurrency). Check exact renewal dates on Google Play and cancel unwanted lines before renewal.\n\nNote: Google One still validates EFT/promo eligibility per item server-side after checkout.</string>
+    <string name="stack_dialog_summary">Account: %1$s\nSelected $0 trials: %2$d (%3$s recurring, $0 today)\n\n%4$s%5$s\n\nGoogle Play queues these as back-to-back renewals. If Play says selected items cannot be purchased together, tap Back and uncheck extra/student/subs_variant items, or verify this account has no active plan or conflicting payment profiles.\n\nNote: Google One still validates EFT/promo eligibility per item server-side after checkout.</string>
     <string name="stack_p15m_excluded">\n\nExcluded 15-month (P15M) SKUs rejected by Play: %1$s</string>
+    <string name="stack_incompatible_excluded">\n\nExcluded incompatible offers: %1$s</string>
+    <string name="stack_conflict_title">Existing Google One subscription on this account</string>
+    <string name="stack_conflict_message">Account %1$s already has active Google One subscription(s):\n%2$s\n\nLaunching a multi-trial stack on an account with an existing subscription causes Google Play to reject the cart (\'The selected items cannot be purchased together\').\n\nTap Account to switch to a clean account, or manage existing plans first.</string>
+    <string name="stack_account_mismatch_note">\n\nNotice: Pinned account (%1$s) differs from Google One observed account (%2$s).</string>
     <string name="plan_a_title">Multi-Line Ultra (Plan A)</string>
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (g1.30gb + g1.workspace_addon -> g1.2tb.ai.annual).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>
@@ -161,6 +167,7 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_continue">Continue</string>
     <string name="action_add_sku">Add SKU</string>
+    <string name="action_stack_trials">Stack Trials</string>
     <string name="action_query">Query</string>
     <string name="action_filter">Filter</string>
     <string name="action_account">Account</string>
