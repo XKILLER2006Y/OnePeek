@@ -72,6 +72,7 @@ internal object TrialStackPolicy {
 
     val candidateSkus: List<String> = listOf(
         "g1.2tb.ai.18months_eft",
+        "g1.2tb.ai.15months_eft",
         "g1.2tb.ai.12months_eft",
         "g1.2tb.ai.9months_eft",
         "g1.2tb.ai.6months_eft",
@@ -194,6 +195,8 @@ internal object TrialStackPolicy {
             if (selection.included.isEmpty()) null else TrialStackGroup(family, selection)
         }
     }
+
+    fun longestOnly(items: List<TrialStackCandidate>): Set<String> = items.lastOrNull()?.let { setOf(it.productId) }.orEmpty()
 
     fun minimalPair(items: List<TrialStackCandidate>): Set<String> {
         if (items.size <= 2) return items.map { it.productId }.toSet()

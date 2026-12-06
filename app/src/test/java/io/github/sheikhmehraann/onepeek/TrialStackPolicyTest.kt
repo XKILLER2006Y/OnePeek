@@ -111,6 +111,7 @@ class TrialStackPolicyTest {
         )
 
         val aiProItems = groups.first().selection.included
+        assertEquals(setOf("g1.2tb.ai.18months_eft"), TrialStackPolicy.longestOnly(aiProItems))
         assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.18months_eft"), TrialStackPolicy.minimalPair(aiProItems))
         assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai"), TrialStackPolicy.firstHalf(aiProItems))
         assertEquals(setOf("g1.2tb.ai.6months_eft", "g1.2tb.ai.18months_eft"), TrialStackPolicy.secondHalf(aiProItems))
@@ -126,7 +127,8 @@ class TrialStackPolicyTest {
         assertEquals(15.0, TrialStackPolicy.periodToMonths("P15M"), 0.001)
         assertTrue(TrialStackPolicy.periodToMonths("P13W1D") in 3.0..3.1)
         assertEquals(0.0, TrialStackPolicy.periodToMonths("invalid"), 0.001)
-        assertEquals(18, TrialStackPolicy.candidateSkus.distinct().size)
-        assertEquals(36, TrialStackPolicy.allTierCandidateSkus.size)
+        assertEquals(19, TrialStackPolicy.candidateSkus.distinct().size)
+        assertTrue("g1.2tb.ai.15months_eft" in TrialStackPolicy.candidateSkus)
+        assertEquals(37, TrialStackPolicy.allTierCandidateSkus.size)
     }
 }

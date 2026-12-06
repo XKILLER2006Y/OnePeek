@@ -50,7 +50,7 @@ internal object PlanAPolicy {
 
     const val BASE_SKU = "g1.30gb"
     const val ADDON_SKU = "g1.workspace_addon"
-    const val ULTRA_SKU = "g1.2tb.ai.annual"
+    const val ULTRA_SKU = "g1.ai.pro"
 
     // Matches BillingFlowParams.ProductDetailsParams.SubscriptionProductReplacementParams.ReplacementMode values.
     const val MODE_WITHOUT_PRORATION = 3
@@ -83,18 +83,13 @@ internal object PlanAPolicy {
         }
     }
 
-    fun selectRegularOffer(offers: List<PlanAOfferSnapshot>, productId: String): PlanAOfferSnapshot {
-        val candidates = offers.filter { offer ->
-            offer.productId == productId &&
-                offer.offerToken.isNotBlank() &&
-                offer.phases.size == 1 &&
-                offer.phases[0].amountMicros > 0L &&
-                offer.phases[0].billingPeriod in setOf("P1M", "P1Y")
-        }
-        return candidates.firstOrNull { it.phases[0].billingPeriod == "P1Y" }
-            ?: candidates.firstOrNull()
-            ?: throw PlanAException(PlanAException.Reason.MISSING_OFFER)
-    }
+    fun selectRegularOffer(offers: List<PlanAOfferSnapshot>, productId: String): PlanAOfferSnapshot = offers.firstOrNull { offer ->
+        offer.productId == productId &&
+            offer.offerToken.isNotBlank() &&
+            offer.phases.size == 1 &&
+            offer.phases[0].amountMicros > 0L &&
+            offer.phases[0].billingPeriod == "P1M"
+    } ?: throw PlanAException(PlanAException.Reason.MISSING_OFFER)
 
     fun buildCheckoutSpec(
         stage: String,
@@ -118,8 +113,7 @@ internal object PlanAPolicy {
             )
 
             STAGE_ADD_ULTRA -> {
-                val baseToken = state.offerTokens[BASE_SKU]?.takeIf { it.isNotBlank() }
-                    ?: throw PlanAException(PlanAException.Reason.MISSING_OFFER)
+                val baseToken = state.offerTokens[BASE_SKU].orEmpty()
                 listOf(
                     PlanAItem(
                         productId = BASE_SKU,
@@ -138,8 +132,7 @@ internal object PlanAPolicy {
             }
 
             STAGE_STRIP_BASE -> {
-                val ultraToken = state.offerTokens[ULTRA_SKU]?.takeIf { it.isNotBlank() }
-                    ?: throw PlanAException(PlanAException.Reason.MISSING_OFFER)
+                val ultraToken = state.offerTokens[ULTRA_SKU].orEmpty()
                 listOf(
                     PlanAItem(
                         productId = ULTRA_SKU,
@@ -160,18 +153,50 @@ internal object PlanAPolicy {
         )
     }
 
+    fun hasActiveSubscription(purchases: List<SubscriptionRecord>): Boolean = purchases.any {
+        it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE && (it.isPurchased || it.isPending)
+    }
+
+    fun isStripCompleted(record: SubscriptionRecord, previousToken: String = ""): Boolean {
+        if (record.packageName != SubscriptionPolicy.GOOGLE_ONE_PACKAGE || !record.isPurchased || record.purchaseToken.isBlank()) {
+            return false
+        }
+        val productSet = record.products.toSet()
+        if (productSet == setOf(ULTRA_SKU)) return true
+        if (record.products.firstOrNull() == ULTRA_SKU && productSet == setOf(BASE_SKU, ULTRA_SKU)) return true
+        return previousToken.isNotBlank() &&
+            record.purchaseToken == previousToken &&
+            productSet == setOf(BASE_SKU, ULTRA_SKU)
+    }
+
+    fun adoptActiveStage(purchases: List<SubscriptionRecord>): Pair<String, SubscriptionRecord>? {
+        val active = purchases
+            .filter { it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE && it.isPurchased && it.purchaseToken.isNotBlank() }
+            .sortedByDescending { it.purchaseTime }
+        active.firstOrNull { isStripCompleted(it) }?.let { return STAGE_STRIP_BASE to it }
+        active.firstOrNull { it.products.toSet() == setOf(BASE_SKU, ULTRA_SKU) }?.let { return STAGE_ADD_ULTRA to it }
+        active.firstOrNull { it.products.toSet() == setOf(BASE_SKU, ADDON_SKU) }?.let { return STAGE_INITIAL to it }
+        return null
+    }
+
     fun selectCompletedPurchase(
         stage: String,
         purchases: List<SubscriptionRecord>,
         previousToken: String,
     ): SubscriptionRecord? {
+        if (stage == STAGE_STRIP_BASE) {
+            val promotedMatch = purchases
+                .filter { it.purchaseToken != previousToken && isStripCompleted(it) }
+                .maxByOrNull { it.purchaseTime }
+            if (promotedMatch != null) return promotedMatch
+            return purchases.firstOrNull { isStripCompleted(it, previousToken) }
+        }
         val expected = when (stage) {
             STAGE_INITIAL -> setOf(BASE_SKU, ADDON_SKU)
             STAGE_ADD_ULTRA -> setOf(BASE_SKU, ULTRA_SKU)
-            STAGE_STRIP_BASE -> setOf(ULTRA_SKU)
             else -> return null
         }
-        val directMatch = purchases
+        return purchases
             .filter {
                 it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE &&
                     it.isPurchased &&
@@ -180,14 +205,6 @@ internal object PlanAPolicy {
                     it.products.toSet() == expected
             }
             .maxByOrNull { it.purchaseTime }
-        if (directMatch != null || stage != STAGE_STRIP_BASE) return directMatch
-
-        return purchases.firstOrNull {
-            it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE &&
-                it.isPurchased &&
-                it.purchaseToken == previousToken &&
-                it.products.toSet() == setOf(BASE_SKU, ULTRA_SKU)
-        }
     }
 }
 

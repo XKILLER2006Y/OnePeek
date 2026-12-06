@@ -53,4 +53,24 @@ internal object SubscriptionPolicy {
 
     fun hasPriorHistoryForSku(history: List<HistoryRecord>, productId: String): Boolean = productId.isNotBlank() &&
         history.any { productId in it.products }
+
+    fun findCheckoutRecords(
+        records: List<SubscriptionRecord>,
+        expectedProducts: Set<String>,
+        baselineTokens: Set<String> = emptySet(),
+    ): List<SubscriptionRecord> {
+        val googleOne = records.filter { it.packageName == GOOGLE_ONE_PACKAGE }
+        if (googleOne.isEmpty()) return emptyList()
+        if (expectedProducts.isNotEmpty()) {
+            val productMatched = googleOne.filter { rec -> rec.products.any { it in expectedProducts } }
+            if (productMatched.isNotEmpty()) {
+                val fresh = productMatched.filter { it.purchaseToken !in baselineTokens }
+                return fresh.ifEmpty { productMatched }
+            }
+            val added = googleOne.filter { it.purchaseToken !in baselineTokens }
+            return added
+        }
+        val added = googleOne.filter { it.purchaseToken !in baselineTokens }
+        return added.ifEmpty { googleOne }
+    }
 }

@@ -86,4 +86,25 @@ class SubscriptionPolicyTest {
         assertFalse(SubscriptionPolicy.hasPriorHistoryForSku(history, "g1.2tb.ai"))
         assertFalse(SubscriptionPolicy.hasPriorHistoryForSku(history, ""))
     }
+
+    @Test
+    fun matchesCheckoutRecordsAcrossSingleStackAndRevocationScenarios() {
+        val oldSub = record(purchaseToken = "tok_old", products = listOf("g1.100gb"))
+        val newStack = record(purchaseToken = "tok_new", products = listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"))
+
+        val found = SubscriptionPolicy.findCheckoutRecords(
+            records = listOf(oldSub, newStack),
+            expectedProducts = setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"),
+            baselineTokens = setOf("tok_old"),
+        )
+        assertEquals(listOf(newStack), found)
+
+        // When the newly purchased order is revoked server-side and only the old baseline plan remains, return empty.
+        val afterRevocation = SubscriptionPolicy.findCheckoutRecords(
+            records = listOf(oldSub),
+            expectedProducts = setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"),
+            baselineTokens = setOf("tok_old"),
+        )
+        assertTrue(afterRevocation.isEmpty())
+    }
 }
