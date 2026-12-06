@@ -13,6 +13,7 @@
     <string name="menu_custom_sku">Add Custom SKU</string>
     <string name="menu_account">Account: %1$s</string>
     <string name="menu_subscriptions">Active &amp; Suspended Subscriptions</string>
+    <string name="menu_payments_guide">Payments Profile &amp; No-Trial Guide</string>
     <string name="menu_diagnostics">Diagnostics &amp; Last Report</string>
     <string name="status_querying_trial_stack">Scanning free-trial SKUs for stack checkout...</string>
     <string name="stack_tier_title">Choose Trial Tier to Stack</string>
@@ -34,13 +35,16 @@
     <string name="preset_first_half">First Half of Selected (Bisect)</string>
     <string name="preset_second_half">Second Half of Selected (Bisect)</string>
     <string name="preset_select_all">Select All Compatible</string>
+    <string name="preset_include_p15m">Include 15-Month (P15M — Opt-In Risk)</string>
+    <string name="preset_exclude_p15m">Exclude 15-Month (P15M — Safe Default)</string>
     <string name="preset_switch_account">Switch Account &amp; Rescan</string>
     <string name="action_presets">Presets</string>
     <string name="stack_none_selected">Select at least one trial to open checkout.</string>
     <string name="stack_dialog_title">Stack Free Trials (%1$d in 1 Checkout)</string>
-    <string name="stack_dialog_empty">No stackable $0 free-trial offers were returned for %1$s.</string>
+    <string name="stack_dialog_empty">No stackable $0 free-trial offers were returned for %1$s (Play country: %2$s).\n\nCommon reasons:\n- Account already has an active Google One plan or previously used a trial.\n- Regional/country eligibility: VPN alone does not change Play billing country; Payments Profile and Play Store country are separate (90-day cooldown, up to 48h sync, blocked in Family groups).\n- India (IN/INR): prepaid 1-year passes have no trial and unverified UPI AutoPay / RBI e-mandate methods block recurring trials.</string>
     <string name="stack_dialog_summary">Account: %1$s\nTier: %2$s\nSelected $0 trials: %3$d (%4$s recurring, $0 today)\n\n%5$s%6$s\n\nEntitlement duration equals only the longest individual trial (durations are not additive), and each stacked SKU adds its own independent renewal charge date. Tap Back -&gt; Presets -&gt; Longest Single Trial (1 SKU) to minimize renewal exposure and server-side revocation risk, or use Drop Longest / Minimal Pair / Bisect if Play rejects the cart.\n\nNote: Google One still validates EFT/promo eligibility per item server-side after checkout.</string>
-    <string name="stack_p15m_excluded">\n\nExcluded 15-month (P15M) SKUs rejected by Play: %1$s</string>
+    <string name="stack_p15m_excluded">\n\nExcluded 15-month (P15M) SKUs rejected by Play: %1$s (opt in via Back -&gt; Presets -&gt; Include 15-Month)</string>
+    <string name="stack_p15m_included_warning">\n\nWarning (P15M Opt-In): g1.2tb.ai.15months_eft is commonly rejected by Play checkout on some accounts, and community reports (hoangsvit/google-ai) warn it may restrict advanced Antigravity models.</string>
     <string name="stack_incompatible_excluded">\n\nExcluded incompatible offers: %1$s</string>
     <string name="stack_conflict_title">Existing Google One subscription on this account</string>
     <string name="stack_conflict_message">Account %1$s already has active Google One subscription(s):\n%2$s\n\nLaunching a multi-trial stack on an account with an existing subscription causes Google Play to reject the cart (\'The selected items cannot be purchased together\').\n\nTap Account to switch to a clean account, or manage existing plans first.</string>
@@ -109,6 +113,8 @@
     <string name="dialog_subs_title">Active Subscriptions</string>
     <string name="dialog_subs_empty">No active Google One Play Billing subscriptions were returned for %1$s.</string>
     <string name="dialog_diagnostics_title">OnePeek Diagnostics</string>
+    <string name="dialog_payments_guide_title">Payments Profile &amp; No-Trial Guide</string>
+    <string name="payments_guide_message">Account: %1$s\nPlay billing country: %2$s\n\n1. Payments Profile vs Play Country: Google Payments Profile (payments.google.com) and Google Play Store country are separate systems.\n2. VPN Is Not Enough: Turning on a VPN alone does not change your billing profile, currency, or regional trial eligibility.\n3. Safe Profile Setup: Create a new country Payments Profile with a valid local address before closing any old profile; keep old profiles if active subscriptions or balances depend on them.\n4. Play Country Limits: Switching Play Store country requires a matching local payment method, can take up to 48 hours to sync, has a 90-day cooldown, and is blocked while in a Google Family group.\n5. India (IN/INR): Prepaid 1-year passes never include trials; recurring trials require a verified UPI AutoPay or RBI e-mandate card.\n6. OR-REH-04 Security Hold: If Play says \"To continue this transaction, secure your account (OR-REH-04)\", stop retrying and check alerts in Payments Settings and Account Security.</string>
     <string name="dialog_account_title">Account for Offers &amp; Checkout</string>
     <string name="account_auto_detected">Auto: follow Google One (%1$s)</string>
     <string name="account_auto_pending">Auto: follow Google One (not detected yet)</string>
@@ -157,7 +163,7 @@
     <string name="confirm_title">Verify account before continuing</string>
     <string name="confirm_message">Account: %1$s\nSKU: %2$s\n\n%3$s\n\nDouble-check the signed-in account, trial or promo price, renewal rate, and first charge date on Google Play before confirming.\n\nNote: Google One validates promotional and EFT eligibility server-side after checkout and may revoke ineligible or conflicting subscriptions with a 0.00 refund.</string>
     <string name="confirm_gate_warning">\n\nWarning (%1$s): Google Play lists this offer before Google One checks server entitlements. Without a matching server grant, Google One may revoke it with a 0.00 refund shortly after checkout.</string>
-    <string name="confirm_p15m_note">\n\nWarning: Google Play commonly rejects 15-month (P15M) free offers at checkout launch.</string>
+    <string name="confirm_p15m_note">\n\nWarning: Google Play commonly rejects 15-month (P15M) free offers at checkout launch, and community reports warn it may restrict advanced Antigravity models.</string>
     <string name="dialog_checkout_status_title">Post-Checkout Status</string>
     <string name="checkout_status_active">Account: %1$s\nSKU: %2$s\n%3$s\n\nGoogle One verifies eligibility and acknowledges subscriptions server-side. Auto-rechecking at 30s, 85s, and 150s (or tap Recheck Status), or open Payments Activity to check Refunded vs Canceled.</string>
     <string name="checkout_status_missing">Account: %1$s\nSKU: %2$s\n\nNo active Google One subscription for this SKU is currently returned by Google Play.\n\nIf you completed checkout and received a 0.00 refund email, open Payments Activity:\n- Refunded: revoked server-side by Google One (eligibility or plan conflict).\n- Canceled: declined by UPI Autopay / bank mandate or Google Payments.</string>
@@ -165,6 +171,10 @@
     <string name="status_checkout_revoked">Subscription %1$s was revoked server-side (0.00 refund)</string>
     <string name="action_recheck">Recheck Status</string>
     <string name="action_payments_activity">Payments Activity</string>
+    <string name="action_payments_settings">Payments Settings</string>
+    <string name="action_account_security">Account Security</string>
+    <string name="action_payments_guide">No-Trial Guide</string>
+    <string name="action_include_p15m">Include 15m (P15M)</string>
     <string name="conflict_title">Existing Google One subscription detected</string>
     <string name="conflict_message">Google Play already shows an active Google One subscription on this account:\n%1$s\n\nOpening a second subscription without replacing the existing one can trigger an automatic 0.00 refund and revocation by Google One. Choose how to proceed:</string>
     <string name="replace_choose_title">Choose subscription to replace</string>

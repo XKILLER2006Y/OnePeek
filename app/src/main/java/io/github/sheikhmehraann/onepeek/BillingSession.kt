@@ -158,6 +158,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.menu_custom_sku),
             text(activity, R.string.menu_account, accountSummary(activity)),
             text(activity, R.string.menu_subscriptions),
+            text(activity, R.string.menu_payments_guide),
             text(activity, R.string.menu_diagnostics),
         )
         AlertDialog.Builder(activity)
@@ -172,7 +173,8 @@ internal class BillingSession(activity: Activity) {
                     5 -> showCustomSkuDialog(activity)
                     6 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
                     7 -> queryActiveSubscriptions()
-                    8 -> showDiagnostics()
+                    8 -> showPaymentsGuide(activity)
+                    9 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -191,9 +193,33 @@ internal class BillingSession(activity: Activity) {
             .setPositiveButton(text(activity, R.string.action_copy)) { _, _ ->
                 copyToClipboard(activity, report)
             }
+            .setNeutralButton(text(activity, R.string.action_payments_settings)) { _, _ ->
+                openPaymentsSettings(activity)
+            }
             .setNegativeButton(text(activity, R.string.action_close), null)
             .show()
     }
+
+    private fun showPaymentsGuide(activity: Activity) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        val country = billingCountryLabel()
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.dialog_payments_guide_title))
+            .setMessage(text(activity, R.string.payments_guide_message, accountSummary(activity), country))
+            .setPositiveButton(text(activity, R.string.action_payments_settings)) { _, _ ->
+                openPaymentsSettings(activity)
+            }
+            .setNeutralButton(text(activity, R.string.action_account_security)) { _, _ ->
+                openAccountSecurity(activity)
+            }
+            .setNegativeButton(text(activity, R.string.action_close), null)
+            .show()
+    }
+
+    private fun billingCountryLabel(): String = cachedCountryCode
+        ?: HookDiagnostics.currentBillingCountry()
+        ?: "Unknown"
 
     private fun scanSkus(skus: List<String>, label: String) {
         if (closed) return
@@ -791,7 +817,8 @@ internal class BillingSession(activity: Activity) {
             FilterMode.ALL -> text(activity, R.string.dialog_all_count, allOffers.size, allOffers.count { it.isFreeIntro }) + suffix
         }
 
-        val stackGroups = TrialStackPolicy.partitionByFamily(toTrialStackCandidates(allOffers))
+        val rawStackCandidates = toTrialStackCandidates(allOffers)
+        val stackGroups = TrialStackPolicy.partitionByFamily(rawStackCandidates)
         val dialogBuilder = AlertDialog.Builder(activity)
             .setTitle(title)
             .setItems(visible.map { it.rowLabel(activity) }.toTypedArray()) { _, index ->
@@ -807,7 +834,13 @@ internal class BillingSession(activity: Activity) {
             dialogBuilder.setNeutralButton(text(activity, R.string.action_stack_trials)) { _, _ ->
                 if (isCurrent(id)) {
                     val productMap = allOffers.associate { it.product.productId to it.product }
-                    showTrialStackGroups(activity, id, productMap, stackGroups) {
+                    showTrialStackGroups(
+                        activity = activity,
+                        id = id,
+                        productMap = productMap,
+                        rawCandidates = rawStackCandidates,
+                        includeP15m = false,
+                    ) {
                         scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
                     }
                 }
@@ -1504,9 +1537,15 @@ internal class BillingSession(activity: Activity) {
                             buildOfferEntry(product, offer)
                         }
                     }
-                    val groups = TrialStackPolicy.partitionByFamily(toTrialStackCandidates(entries))
+                    val rawCandidates = toTrialStackCandidates(entries)
                     onUi(currentId) { currentActivity ->
-                        showTrialStackGroups(currentActivity, currentId, productMap, groups) {
+                        showTrialStackGroups(
+                            activity = currentActivity,
+                            id = currentId,
+                            productMap = productMap,
+                            rawCandidates = rawCandidates,
+                            includeP15m = false,
+                        ) {
                             startTrialStackFlow()
                         }
                     }
@@ -1522,24 +1561,47 @@ internal class BillingSession(activity: Activity) {
         activity: Activity,
         id: Int,
         productMap: Map<String, ProductDetails>,
-        groups: List<TrialStackGroup>,
+        rawCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
         onRescanAccount: () -> Unit,
     ) {
+        val groups = TrialStackPolicy.partitionByFamily(rawCandidates, includeP15m = includeP15m)
         if (groups.isEmpty()) {
-            AlertDialog.Builder(activity)
+            val hasP15mOnly = !includeP15m && TrialStackPolicy.hasExcludedP15m(rawCandidates)
+            val emptyDialog = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.menu_stack_trials))
-                .setMessage(text(activity, R.string.stack_dialog_empty, accountSummary(activity)))
+                .setMessage(text(activity, R.string.stack_dialog_empty, accountSummary(activity), billingCountryLabel()))
                 .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                     }
                 }
                 .setNegativeButton(text(activity, R.string.action_ok), null)
-                .show()
+            if (hasP15mOnly) {
+                emptyDialog.setNeutralButton(text(activity, R.string.action_include_p15m)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showTrialStackGroups(activity, id, productMap, rawCandidates, includeP15m = true, onRescanAccount = onRescanAccount)
+                    }
+                }
+            } else {
+                emptyDialog.setNeutralButton(text(activity, R.string.action_payments_guide)) { _, _ ->
+                    if (isCurrent(id)) showPaymentsGuide(activity)
+                }
+            }
+            emptyDialog.show()
             return
         }
         if (groups.size == 1) {
-            showTrialStackPicker(activity, id, productMap, groups.first(), groups.first().selection.defaultSelectedProductIds, onRescanAccount)
+            showTrialStackPicker(
+                activity = activity,
+                id = id,
+                productMap = productMap,
+                rawCandidates = rawCandidates,
+                includeP15m = includeP15m,
+                group = groups.first(),
+                selectedIds = groups.first().selection.defaultSelectedProductIds,
+                onRescanAccount = onRescanAccount,
+            )
             return
         }
         val labels = groups.map { group ->
@@ -1556,7 +1618,16 @@ internal class BillingSession(activity: Activity) {
             .setItems(labels) { _, index ->
                 if (isCurrent(id)) {
                     val chosen = groups[index]
-                    showTrialStackPicker(activity, id, productMap, chosen, chosen.selection.defaultSelectedProductIds, onRescanAccount)
+                    showTrialStackPicker(
+                        activity = activity,
+                        id = id,
+                        productMap = productMap,
+                        rawCandidates = rawCandidates,
+                        includeP15m = includeP15m,
+                        group = chosen,
+                        selectedIds = chosen.selection.defaultSelectedProductIds,
+                        onRescanAccount = onRescanAccount,
+                    )
                 }
             }
             .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
@@ -1572,6 +1643,8 @@ internal class BillingSession(activity: Activity) {
         activity: Activity,
         id: Int,
         productMap: Map<String, ProductDetails>,
+        rawCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
         group: TrialStackGroup,
         selectedIds: Set<String>,
         onRescanAccount: () -> Unit,
@@ -1583,6 +1656,8 @@ internal class BillingSession(activity: Activity) {
         }
         val labels = items.map { item ->
             val tag = when {
+                TrialStackPolicy.isP15m(item) -> " [P15M risk]"
+                item.productId.equals("g1.2tb.ai.18months_eft", ignoreCase = true) -> " [18m verify]"
                 "student" in item.productId.lowercase() -> " [student]"
                 "subs_variant" in item.productId.lowercase() -> " [subs_variant]"
                 item.productId !in selection.defaultSelectedProductIds -> " [extra]"
@@ -1610,15 +1685,15 @@ internal class BillingSession(activity: Activity) {
                 val picked = items.filterIndexed { index, _ -> checked[index] }
                 if (picked.isEmpty()) {
                     toastShort(R.string.stack_none_selected)
-                    showTrialStackPicker(activity, id, productMap, group, emptySet(), onRescanAccount)
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, emptySet(), onRescanAccount)
                 } else {
-                    checkActiveAndConfirmTrialStack(activity, id, productMap, group, picked, onRescanAccount)
+                    checkActiveAndConfirmTrialStack(activity, id, productMap, rawCandidates, includeP15m, group, picked, onRescanAccount)
                 }
             }
             .setNeutralButton(text(activity, R.string.action_presets)) { _, _ ->
                 if (isCurrent(id)) {
                     val currentPicked = items.filterIndexed { index, _ -> checked[index] }.ifEmpty { items }
-                    showTrialStackPresets(activity, id, productMap, group, currentPicked, onRescanAccount)
+                    showTrialStackPresets(activity, id, productMap, rawCandidates, includeP15m, group, currentPicked, onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -1629,11 +1704,17 @@ internal class BillingSession(activity: Activity) {
         activity: Activity,
         id: Int,
         productMap: Map<String, ProductDetails>,
+        rawCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
         group: TrialStackGroup,
         currentPicked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
     ) {
         val allItems = group.selection.included
+        val p15mToggleLabel = text(
+            activity,
+            if (includeP15m) R.string.preset_exclude_p15m else R.string.preset_include_p15m,
+        )
         val entries = arrayOf(
             text(activity, R.string.preset_recommended),
             text(activity, R.string.preset_longest_only),
@@ -1642,6 +1723,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.preset_first_half),
             text(activity, R.string.preset_second_half),
             text(activity, R.string.preset_select_all),
+            p15mToggleLabel,
             text(activity, R.string.preset_switch_account),
         )
         AlertDialog.Builder(activity)
@@ -1649,28 +1731,61 @@ internal class BillingSession(activity: Activity) {
             .setItems(entries) { _, index ->
                 if (!isCurrent(id)) return@setItems
                 when (index) {
-                    0 -> showTrialStackPicker(activity, id, productMap, group, group.selection.defaultSelectedProductIds, onRescanAccount)
-                    1 -> showTrialStackPicker(activity, id, productMap, group, TrialStackPolicy.longestOnly(allItems), onRescanAccount)
-                    2 -> showTrialStackPicker(activity, id, productMap, group, TrialStackPolicy.minimalPair(currentPicked), onRescanAccount)
-                    3 -> showTrialStackPicker(activity, id, productMap, group, TrialStackPolicy.withoutLongest(currentPicked), onRescanAccount)
-                    4 -> showTrialStackPicker(activity, id, productMap, group, TrialStackPolicy.firstHalf(currentPicked), onRescanAccount)
-                    5 -> showTrialStackPicker(activity, id, productMap, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
-                    6 -> showTrialStackPicker(activity, id, productMap, group, allItems.map { it.productId }.toSet(), onRescanAccount)
-                    7 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    0 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, group.selection.defaultSelectedProductIds, onRescanAccount)
+                    1 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.longestOnly(allItems), onRescanAccount)
+                    2 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.minimalPair(currentPicked), onRescanAccount)
+                    3 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.withoutLongest(currentPicked), onRescanAccount)
+                    4 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.firstHalf(currentPicked), onRescanAccount)
+                    5 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
+                    6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, allItems.map { it.productId }.toSet(), onRescanAccount)
+                    7 -> toggleTrialStackP15m(activity, id, productMap, rawCandidates, includeP15m, group, currentPicked, onRescanAccount)
+                    8 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
                 if (isCurrent(id)) {
-                    showTrialStackPicker(activity, id, productMap, group, currentPicked.map { it.productId }.toSet(), onRescanAccount)
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, currentPicked.map { it.productId }.toSet(), onRescanAccount)
                 }
             }
             .show()
+    }
+
+    private fun toggleTrialStackP15m(
+        activity: Activity,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        rawCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
+        group: TrialStackGroup,
+        currentPicked: List<TrialStackCandidate>,
+        onRescanAccount: () -> Unit,
+    ) {
+        val nextInclude = !includeP15m
+        val updatedGroups = TrialStackPolicy.partitionByFamily(rawCandidates, includeP15m = nextInclude)
+        val updatedGroup = updatedGroups.firstOrNull { it.family == group.family }
+        if (updatedGroup == null) {
+            showTrialStackGroups(activity, id, productMap, rawCandidates, nextInclude, onRescanAccount)
+            return
+        }
+        val validIds = updatedGroup.selection.included.map { it.productId }.toSet()
+        val updatedIds = currentPicked.map { it.productId }.filter { it in validIds }.toMutableSet()
+        if (nextInclude) {
+            updatedGroup.selection.included
+                .filter(TrialStackPolicy::isP15m)
+                .forEach { updatedIds.add(it.productId) }
+        }
+        if (updatedIds.isEmpty()) {
+            updatedIds.addAll(updatedGroup.selection.defaultSelectedProductIds)
+        }
+        showTrialStackPicker(activity, id, productMap, rawCandidates, nextInclude, updatedGroup, updatedIds, onRescanAccount)
     }
 
     private fun checkActiveAndConfirmTrialStack(
         activity: Activity,
         id: Int,
         productMap: Map<String, ProductDetails>,
+        rawCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
         group: TrialStackGroup,
         picked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
@@ -1693,11 +1808,13 @@ internal class BillingSession(activity: Activity) {
                                 openPlaySubscriptions(currentActivity)
                             }
                             .setNegativeButton(text(currentActivity, R.string.action_new_anyway)) { _, _ ->
-                                if (isCurrent(id)) showTrialStackConfirmDialog(currentActivity, billing, id, productMap, group, picked, onRescanAccount)
+                                if (isCurrent(id)) {
+                                    showTrialStackConfirmDialog(currentActivity, billing, id, productMap, rawCandidates, includeP15m, group, picked, onRescanAccount)
+                                }
                             }
                             .show()
                     } else {
-                        showTrialStackConfirmDialog(currentActivity, billing, id, productMap, group, picked, onRescanAccount)
+                        showTrialStackConfirmDialog(currentActivity, billing, id, productMap, rawCandidates, includeP15m, group, picked, onRescanAccount)
                     }
                 }
             }
@@ -1709,6 +1826,8 @@ internal class BillingSession(activity: Activity) {
         billing: BillingClient,
         id: Int,
         productMap: Map<String, ProductDetails>,
+        rawCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
         group: TrialStackGroup,
         picked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
@@ -1719,6 +1838,9 @@ internal class BillingSession(activity: Activity) {
             "${index + 1}. ${item.productId} ($offerLabel, ${item.period} -> ${item.recurringPeriod})"
         }.joinToString("\n")
         val notes = buildString {
+            if (picked.any(TrialStackPolicy::isP15m)) {
+                append(text(activity, R.string.stack_p15m_included_warning))
+            }
             if (selection.excludedP15m.isNotEmpty()) {
                 append(text(activity, R.string.stack_p15m_excluded, selection.excludedP15m.joinToString(", ") { it.productId }))
             }
@@ -1749,7 +1871,7 @@ internal class BillingSession(activity: Activity) {
             }
             .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
                 if (isCurrent(id)) {
-                    showTrialStackPicker(activity, id, productMap, group, picked.map { it.productId }.toSet(), onRescanAccount)
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, picked.map { it.productId }.toSet(), onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -2301,6 +2423,14 @@ internal class BillingSession(activity: Activity) {
         openExternalUrl(activity, PAYMENTS_ACTIVITY_URL)
     }
 
+    private fun openPaymentsSettings(activity: Activity) {
+        openExternalUrl(activity, PAYMENTS_SETTINGS_URL)
+    }
+
+    private fun openAccountSecurity(activity: Activity) {
+        openExternalUrl(activity, ACCOUNT_SECURITY_URL)
+    }
+
     private fun openExternalUrl(activity: Activity, url: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -2549,6 +2679,8 @@ internal class BillingSession(activity: Activity) {
         const val ACCOUNT_STATE_AUTHORITY = "com.google.android.gms.auth.accountstate"
         const val PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions"
         const val PAYMENTS_ACTIVITY_URL = "https://pay.google.com"
+        const val PAYMENTS_SETTINGS_URL = "https://payments.google.com/gp/w/u/0/home/settings"
+        const val ACCOUNT_SECURITY_URL = "https://myaccount.google.com/security"
         val CHECKOUT_WATCH_DELAYS_MS = longArrayOf(30_000L, 85_000L, 150_000L)
     }
 }

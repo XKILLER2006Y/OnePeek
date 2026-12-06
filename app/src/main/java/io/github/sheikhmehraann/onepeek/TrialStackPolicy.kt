@@ -46,6 +46,7 @@ internal data class TrialStackGroup(
  */
 internal object TrialStackPolicy {
     const val EXCLUDED_MONTHS = 15.0
+    const val P15M_PRODUCT_ID = "g1.2tb.ai.15months_eft"
     private val isoPeriodRegex = Regex("^P(?:(\\d+)Y)?(?:(\\d+)M)?(?:(\\d+)W)?(?:(\\d+)D)?$")
     private val oemOrRestrictedOfferHints = listOf(
         "pixel",
@@ -176,7 +177,23 @@ internal object TrialStackPolicy {
         return oemOrRestrictedOfferHints.any { it in combined }
     }
 
-    fun partitionByFamily(candidates: List<TrialStackCandidate>): List<TrialStackGroup> {
+    fun isP15m(candidate: TrialStackCandidate): Boolean {
+        val months = if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
+        return abs(months - EXCLUDED_MONTHS) < 0.01 ||
+            candidate.productId.equals(P15M_PRODUCT_ID, ignoreCase = true)
+    }
+
+    fun hasExcludedP15m(candidates: List<TrialStackCandidate>): Boolean = candidates.any {
+        it.productId.isNotBlank() &&
+            it.offerToken.isNotBlank() &&
+            it.firstPhaseAmountMicros == 0L &&
+            isP15m(it)
+    }
+
+    fun partitionByFamily(
+        candidates: List<TrialStackCandidate>,
+        includeP15m: Boolean = false,
+    ): List<TrialStackGroup> {
         val grouped = candidates.groupBy { tierFamilyOf(it.productId) }
         val order = listOf(
             TrialTierFamily.AI_PRO,
@@ -191,7 +208,7 @@ internal object TrialStackPolicy {
         return order.mapNotNull { family ->
             val items = grouped[family].orEmpty()
             if (items.isEmpty()) return@mapNotNull null
-            val selection = select(items)
+            val selection = select(items, includeP15m = includeP15m)
             if (selection.included.isEmpty()) null else TrialStackGroup(family, selection)
         }
     }
@@ -220,7 +237,10 @@ internal object TrialStackPolicy {
         return items.dropLast(1).map { it.productId }.toSet()
     }
 
-    fun select(candidates: List<TrialStackCandidate>): TrialStackSelection {
+    fun select(
+        candidates: List<TrialStackCandidate>,
+        includeP15m: Boolean = false,
+    ): TrialStackSelection {
         val excludedP15m = mutableListOf<TrialStackCandidate>()
         val excludedReasons = LinkedHashMap<String, String>()
         val compatible = mutableListOf<TrialStackCandidate>()
@@ -235,7 +255,7 @@ internal object TrialStackPolicy {
                 months = months,
                 recurringPeriod = candidate.recurringPeriod.trim().uppercase(),
             )
-            if (abs(months - EXCLUDED_MONTHS) < 0.01) {
+            if (!includeP15m && isP15m(normalized)) {
                 if (excludedP15m.none { it.productId == normalized.productId }) {
                     excludedP15m.add(normalized)
                 }
@@ -306,7 +326,7 @@ internal object TrialStackPolicy {
         val defaultSelected = if (coreMatches.isNotEmpty()) {
             coreMatches.map { it.productId }.toSet()
         } else {
-            val safe = sorted.filterNot { isHighConflictSku(it.productId) }
+            val safe = sorted.filterNot { isHighConflictSku(it.productId) || isP15m(it) }
             (safe.ifEmpty { sorted }).map { it.productId }.toSet()
         }
 

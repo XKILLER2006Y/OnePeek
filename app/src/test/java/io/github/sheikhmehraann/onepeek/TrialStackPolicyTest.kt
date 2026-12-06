@@ -131,4 +131,33 @@ class TrialStackPolicyTest {
         assertTrue("g1.2tb.ai.15months_eft" in TrialStackPolicy.candidateSkus)
         assertEquals(37, TrialStackPolicy.allTierCandidateSkus.size)
     }
+
+    @Test
+    fun supportsOptInP15mWithoutAutoSelectingOverCoreOffersAndDetectsP15mOnly() {
+        val mixed = listOf(
+            candidate("g1.2tb.ai.2months_eft", "P2M"),
+            candidate("g1.2tb.ai.12months_eft", "P1Y"),
+            candidate("g1.2tb.ai.15months_eft", "P15M"),
+        )
+        val defaultSel = TrialStackPolicy.select(mixed)
+        assertEquals(listOf("g1.2tb.ai.15months_eft"), defaultSel.excludedP15m.map { it.productId })
+        assertFalse(defaultSel.included.any { it.productId == "g1.2tb.ai.15months_eft" })
+
+        val optInSel = TrialStackPolicy.select(mixed, includeP15m = true)
+        assertTrue(optInSel.excludedP15m.isEmpty())
+        assertEquals(
+            listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft", "g1.2tb.ai.15months_eft"),
+            optInSel.included.map { it.productId },
+        )
+        assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), optInSel.defaultSelectedProductIds)
+        assertEquals(setOf("g1.2tb.ai.15months_eft"), TrialStackPolicy.longestOnly(optInSel.included))
+
+        val p15mOnly = listOf(candidate("g1.2tb.ai.15months_eft", "P15M"))
+        assertTrue(TrialStackPolicy.partitionByFamily(p15mOnly).isEmpty())
+        assertTrue(TrialStackPolicy.hasExcludedP15m(p15mOnly))
+
+        val p15mOnlyOptIn = TrialStackPolicy.partitionByFamily(p15mOnly, includeP15m = true)
+        assertEquals(1, p15mOnlyOptIn.size)
+        assertEquals(setOf("g1.2tb.ai.15months_eft"), p15mOnlyOptIn.first().selection.defaultSelectedProductIds)
+    }
 }
