@@ -2268,6 +2268,9 @@ internal class BillingSession(activity: Activity) {
         val renew = if (record.isAutoRenewing) "Auto-renewing" else "Canceled / not renewing"
         val ack = if (record.isAcknowledged) "Acknowledged by server" else "Pending Google One server check"
         append("- ${record.products.joinToString(", ")}\n")
+        if (record.products.size > 1) {
+            append("  Base item: ${record.products.first()}\n")
+        }
         if (record.orderId.isNotBlank()) {
             append("  Order: ${record.orderId}\n")
         }

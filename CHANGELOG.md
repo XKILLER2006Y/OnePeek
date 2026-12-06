@@ -2,6 +2,25 @@
 
 All notable changes to OnePeek are documented in this file.
 
+## [0.9.3-beta.1] - 2026-12-06
+
+Plan A upgrade to `g1.ai.pro` (`P1M` monthly lines) with live subscription adoption and clean-account/strip-base guards, `Longest Single Trial (1 SKU)` risk-reduction preset, and `30s/85s/150s` expected-SKU post-checkout refund monitoring.
+
+### Fixed
+
+- Updated `PlanAPolicy` from the obsolete `g1.2tb.ai.annual` (`P1Y`-preferred) prototype to the verified **`g1.ai.pro`** (`P1M` regular monthly) 3-stage multi-line replacement flow (`g1.30gb + g1.workspace_addon` -> `g1.30gb + g1.ai.pro` -> `g1.ai.pro`), preventing mixed `P1Y`/`P1M` multi-line mismatches.
+- Removed the unnecessary saved `offerToken` requirement on `KEEP_EXISTING` Plan A items (which previously deadlocked Steps 2 and 3 after manual verification saved empty token maps).
+- Fixed Plan A Step 3 (`strip-base`) completion detection (`isStripCompleted`) to recognize Play Billing `9.1.0`'s promoted base-item state (`["g1.ai.pro", "g1.30gb"]` with a new `purchaseToken`) in addition to single-item Ultra and deferred same-token transitions, and added a pre-check to avoid re-launching checkout when Step 3 is already active.
+- Added a Step 1 clean-account conflict guard (blocking duplicate Step 1 checkouts on already-subscribed accounts that trigger `0.00` revocations) and automatic live subscription adoption (`adoptActiveStage`) inside **Verify / Adopt Active Subscription**.
+- Fixed post-checkout revocation monitoring (`SubscriptionPolicy.findCheckoutRecords` + `scheduleCheckoutWatch`) to match orders by expected product IDs and pre-checkout baseline tokens (fixing multi-trial stack and Plan A revocation blind spots), track `sawActive` dynamically across delayed commits, and extend auto-rechecks to `30s`, `85s`, and `150s` to cover the full 1–2+ minute server revocation window.
+- Corrected the multi-trial stack confirmation summary to reflect that entitlement duration equals only the longest single trial (not additive) while each extra stacked SKU adds an independent renewal date and server-side EFT revocation risk.
+
+### Added
+
+- Added **`Longest Single Trial (1 SKU - Lowest Risk)`** (`TrialStackPolicy.longestOnly`) to **Cart Presets** and added `g1.2tb.ai.15months_eft` to `TrialStackPolicy.candidateSkus` (`19` Pro / `37` total candidates, excluded into `excludedP15m` by default).
+- Displayed `Base item: <products[0]>` on multi-line subscriptions in **Active Subscriptions** and **Post-Checkout Status** so Plan A base-item promotion is immediately visible.
+- Expanded JUnit 4 tests in `PlanAPolicyTest`, `TrialStackPolicyTest`, and `SubscriptionPolicyTest`.
+
 ## [0.9.2-beta.1] - 2026-12-05
 
 Same-tier multi-trial stacking across all Google One tiers (`AI Pro`, `AI Plus / Helium`, `2 TB`, `200 GB`, `100 GB`), generic non-OEM offer preference, and cart conflict-isolation presets (`Minimal Pair`, `Drop Longest`, `First/Second Half` bisect).
