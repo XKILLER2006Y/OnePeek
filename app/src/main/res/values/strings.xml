@@ -49,6 +49,16 @@
     <string name="stack_conflict_title">Existing Google One subscription on this account</string>
     <string name="stack_conflict_message">Account %1$s already has active Google One subscription(s):\n%2$s\n\nLaunching a multi-trial stack on an account with an existing subscription causes Google Play to reject the cart (\'The selected items cannot be purchased together\').\n\nTap Account to switch to a clean account, or manage existing plans first.</string>
     <string name="stack_account_mismatch_note">\n\nNotice: Pinned account (%1$s) differs from Google One observed account (%2$s).</string>
+    <string name="stack_account_unpinned_note">\n\nTip: Account is Auto (Play default). If Play says \"item is not available for purchase\", pin your exact Google account via Back -&gt; Presets -&gt; Switch Account and confirm Play Store uses the same account.</string>
+    <string name="stack_refresh_partial_title">Some Selected Trials Are Unavailable</string>
+    <string name="stack_refresh_partial_message">Fresh Play Billing check dropped unavailable or paid-only SKU(s):\n%1$s\n\nLaunching a multi-item cart with an unavailable SKU causes Play to reject the entire cart (\"The item you requested is not available for purchase\"). Continue with the %2$d remaining $0 trial(s)?</string>
+    <string name="stack_refresh_all_unavailable">Fresh Play Billing check returned no eligible $0 free-trial offers for:\n%1$s\n\nPlay rejected or withdrew these offers on the active account or country. Try another clean account or open the No-Trial Guide.</string>
+    <string name="stack_failure_title">Play Rejected Checkout: %1$s</string>
+    <string name="stack_failure_message">Account: %1$s | Play country: %2$s\nResult: %5$s\nCart (%3$d SKU):\n%4$s\n\nWhy Play shows \"The item you requested is not available for purchase\":\n- In a multi-SKU cart, ONE region-locked, partner-gated, withdrawn (e.g. 18m/15m), or previously-used SKU rejects the ENTIRE cart.\n- Account already had Google One (lost new-user trial eligibility) or Play Store is signed into a different Google account.\n\nTap Test Single Longest (1 SKU) to isolate whether the cart or the account was rejected, or use Bisect / Presets to drop the failing SKU.</string>
+    <string name="action_continue_remaining">Continue (%1$d)</string>
+    <string name="action_test_single_longest">Test 1 SKU (Longest)</string>
+    <string name="action_bisect_presets">Bisect / Presets</string>
+    <string name="action_try_next_sku">Try Next (%1$s)</string>
     <string name="plan_a_title">Multi-Line Ultra (Plan A)</string>
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -&gt; g1.ai.pro).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>

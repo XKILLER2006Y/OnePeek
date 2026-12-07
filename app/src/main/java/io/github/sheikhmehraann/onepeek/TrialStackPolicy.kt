@@ -40,6 +40,11 @@ internal data class TrialStackGroup(
     val selection: TrialStackSelection,
 )
 
+internal data class FreshTrialStackMatch(
+    val matched: List<TrialStackCandidate>,
+    val missingProductIds: List<String>,
+)
+
 /**
  * Pure selection, same-tier partitioning, Play multi-line compatibility filtering,
  * and conflict-isolation preset helpers for single-checkout multi-trial carts.
@@ -51,14 +56,35 @@ internal object TrialStackPolicy {
     private val oemOrRestrictedOfferHints = listOf(
         "pixel",
         "samsung",
+        "ss-2026",
         "galaxy",
         "xiaomi",
         "oneplus",
         "oppo",
+        "motorola",
+        "moto",
+        "honor",
+        "vivo",
+        "realme",
+        "nothing",
+        "acer",
+        "asus",
+        "lenovo",
         "chromebook",
         "student",
+        "edu",
         "winback",
         "jio",
+        "airtel",
+        "verizon",
+        "tmobile",
+        "vodafone",
+        "softbank",
+        "docomo",
+        "kddi",
+        "telstra",
+        "carrier",
+        "partner",
     )
 
     val coreAiProSkus: Set<String> = setOf(
@@ -68,7 +94,6 @@ internal object TrialStackPolicy {
         "g1.2tb.ai.4months_eft",
         "g1.2tb.ai.6months_eft",
         "g1.2tb.ai.12months_eft",
-        "g1.2tb.ai.18months_eft",
     )
 
     val candidateSkus: List<String> = listOf(
@@ -235,6 +260,55 @@ internal object TrialStackPolicy {
     fun withoutLongest(items: List<TrialStackCandidate>): Set<String> {
         if (items.size <= 1) return items.map { it.productId }.toSet()
         return items.dropLast(1).map { it.productId }.toSet()
+    }
+
+    fun nextShorterCandidate(
+        items: List<TrialStackCandidate>,
+        failedProductId: String,
+    ): TrialStackCandidate? {
+        val index = items.indexOfFirst { it.productId == failedProductId }
+        if (index > 0) return items[index - 1]
+        return items.lastOrNull { it.productId != failedProductId }
+    }
+
+    fun matchFreshCandidates(
+        picked: List<TrialStackCandidate>,
+        freshCandidates: List<TrialStackCandidate>,
+        includeP15m: Boolean,
+    ): FreshTrialStackMatch {
+        val freshSelection = select(freshCandidates, includeP15m = includeP15m)
+        val freshByProduct = freshSelection.included.associateBy { it.productId }
+        val freshZeroByExactKey = freshCandidates
+            .filter {
+                it.productId.isNotBlank() &&
+                    it.offerToken.isNotBlank() &&
+                    it.firstPhaseAmountMicros == 0L &&
+                    it.isAutoRenewing &&
+                    !it.hasInstallmentPlan &&
+                    (includeP15m || !isP15m(it))
+            }
+            .associateBy { "${it.productId}|${it.basePlanId}|${it.offerId.orEmpty()}" }
+
+        val matched = mutableListOf<TrialStackCandidate>()
+        val missing = mutableListOf<String>()
+        for (item in picked) {
+            val exact = freshZeroByExactKey["${item.productId}|${item.basePlanId}|${item.offerId.orEmpty()}"]
+            val preferred = freshByProduct[item.productId]
+            val resolved = when {
+                exact != null && (freshSelection.targetRecurringPeriod.isEmpty() || exact.recurringPeriod.equals(freshSelection.targetRecurringPeriod, ignoreCase = true)) -> exact
+                preferred != null -> preferred
+                else -> null
+            }
+            if (resolved != null) {
+                matched.add(resolved)
+            } else {
+                missing.add(item.productId)
+            }
+        }
+        return FreshTrialStackMatch(
+            matched = matched.sortedWith(compareBy<TrialStackCandidate>({ it.months }, { it.productId })),
+            missingProductIds = missing,
+        )
     }
 
     fun select(

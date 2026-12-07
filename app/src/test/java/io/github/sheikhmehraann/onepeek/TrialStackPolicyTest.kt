@@ -160,4 +160,38 @@ class TrialStackPolicyTest {
         assertEquals(1, p15mOnlyOptIn.size)
         assertEquals(setOf("g1.2tb.ai.15months_eft"), p15mOnlyOptIn.first().selection.defaultSelectedProductIds)
     }
+
+    @Test
+    fun excludesWithdrawn18mFromDefaultCorePrefersGenericOverPartnerOffersAndRefreshesTokens() {
+        val scanInput = listOf(
+            candidate("g1.2tb.ai.2months_eft", "P2M", offerId = "eft-2months", offerToken = "old_2m"),
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-ss-2026", offerToken = "tok_ss2026"),
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft", offerToken = "tok_generic_6m"),
+            candidate("g1.2tb.ai.12months_eft", "P1Y", offerId = "eft-12months", offerToken = "old_12m"),
+            candidate("g1.2tb.ai.18months_eft", "P18M", offerId = "eft-18months", offerToken = "old_18m"),
+        )
+        val sel = TrialStackPolicy.select(scanInput)
+        assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), sel.defaultSelectedProductIds)
+        assertFalse("g1.2tb.ai.18months_eft" in sel.defaultSelectedProductIds)
+        assertEquals(
+            "tok_generic_6m",
+            sel.included.first { it.productId == "g1.2tb.ai.subs_variant" }.offerToken,
+        )
+
+        val picked = listOf(
+            sel.included.first { it.productId == "g1.2tb.ai.12months_eft" },
+            sel.included.first { it.productId == "g1.2tb.ai.18months_eft" },
+        )
+        val freshRequery = listOf(
+            candidate("g1.2tb.ai.12months_eft", "P1Y", offerId = "eft-12months", offerToken = "fresh_12m"),
+            candidate("g1.2tb.ai.18months_eft", "P1M", offerId = null, offerToken = "paid_only_18m", micros = 19_990_000L),
+        )
+        val match = TrialStackPolicy.matchFreshCandidates(picked, freshRequery, includeP15m = false)
+        assertEquals(listOf("g1.2tb.ai.12months_eft"), match.matched.map { it.productId })
+        assertEquals("fresh_12m", match.matched.first().offerToken)
+        assertEquals(listOf("g1.2tb.ai.18months_eft"), match.missingProductIds)
+
+        val next = TrialStackPolicy.nextShorterCandidate(sel.included, "g1.2tb.ai.18months_eft")
+        assertEquals("g1.2tb.ai.12months_eft", next?.productId)
+    }
 }
