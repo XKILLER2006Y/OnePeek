@@ -3,6 +3,7 @@ package io.github.sheikhmehraann.onepeek
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +43,9 @@ class HookDiagnosticsTest {
         assertTrue(report.contains("onepeek.bundle.details: NoSuchMethodException"))
         assertTrue(report.contains("MainActivity"))
         assertTrue(report.contains("Last checkout: g1.5tb.ai.12months_eft: code=0 (active=1)"))
+
+        HookDiagnostics.clearBillingCountry()
+        assertNull(HookDiagnostics.currentBillingCountry())
     }
 
     @Test

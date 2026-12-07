@@ -971,6 +971,7 @@ internal class BillingSession(activity: Activity) {
                 client = null
                 suspendedTokens = emptySet()
                 cachedCountryCode = null
+                HookDiagnostics.clearBillingCountry()
                 lastNoOfferSkus = emptyList()
                 toastShort(R.string.status_account_saved, accountSummary(activity))
                 if (onAccountSelected != null) {
@@ -1458,7 +1459,8 @@ internal class BillingSession(activity: Activity) {
             pendingPlanASpec = null
             val failedStack = pendingTrialStack
             pendingTrialStack = null
-            HookDiagnostics.recordLastCheckout("$skuLabel: launch_code=${result.responseCode}")
+            val msgSuffix = result.debugMessage.trim().take(120).takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+            HookDiagnostics.recordLastCheckout("$skuLabel: launch_code=${result.responseCode}$msgSuffix")
             if (failedStack != null) {
                 showTrialStackFailureDialog(id, result.responseCode, result.debugMessage, failedStack)
             } else {
@@ -1596,7 +1598,7 @@ internal class BillingSession(activity: Activity) {
             activity = activity,
             id = currentId,
             autoReconnect = false,
-            fetchCountry = false,
+            fetchCountry = true,
             onReady = { billing ->
                 querySingleBatchProducts(billing, currentId, querySkus) { products ->
                     val productMap = products.associateBy { it.productId }
@@ -1833,6 +1835,7 @@ internal class BillingSession(activity: Activity) {
         client = null
         suspendedTokens = emptySet()
         cachedCountryCode = null
+        HookDiagnostics.clearBillingCountry()
         lastNoOfferSkus = emptyList()
         toastShort(R.string.status_account_saved, accountSummary(activity))
         onRescanAccount()
@@ -1928,7 +1931,18 @@ internal class BillingSession(activity: Activity) {
             val offerLabel = item.offerId ?: item.basePlanId
             "${index + 1}. ${item.productId} ($offerLabel, ${item.period} -> ${item.recurringPeriod})"
         }.joinToString("\n")
+        val unsupportedRegion = if (picked.size > 1) {
+            TrialStackPolicy.multiLineUnsupportedRegion(
+                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
+                currencyCodes = picked.map { it.currencyCode },
+            )
+        } else {
+            null
+        }
         val notes = buildString {
+            if (unsupportedRegion != null) {
+                append(text(activity, R.string.stack_multiline_region_warning, unsupportedRegion))
+            }
             if (picked.any(TrialStackPolicy::isRiskyLongOffer)) {
                 append(text(activity, R.string.stack_p15m_included_warning))
             }
@@ -1956,30 +1970,57 @@ internal class BillingSession(activity: Activity) {
             lines,
             notes,
         )
-        AlertDialog.Builder(activity)
+        val dialogBuilder = AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.stack_dialog_title, picked.size))
             .setMessage(message)
-            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
-                if (isCurrent(id)) {
-                    refreshAndLaunchTrialStack(
-                        activity = activity,
-                        id = id,
-                        productMap = productMap,
-                        rawCandidates = rawCandidates,
-                        includeRiskyLong = includeRiskyLong,
-                        group = group,
-                        picked = picked,
-                        onRescanAccount = onRescanAccount,
-                    )
+        if (unsupportedRegion != null) {
+            dialogBuilder
+                .setPositiveButton(text(activity, R.string.action_sequential_stack)) { _, _ ->
+                    if (isCurrent(id)) startSequentialProStackFlow()
                 }
-            }
-            .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
-                if (isCurrent(id)) {
-                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, picked.map { it.productId }.toSet(), onRescanAccount)
+                .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    }
                 }
-            }
-            .setNegativeButton(text(activity, R.string.action_cancel), null)
-            .show()
+                .setNegativeButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
+                    if (isCurrent(id)) {
+                        refreshAndLaunchTrialStack(
+                            activity = activity,
+                            id = id,
+                            productMap = productMap,
+                            rawCandidates = rawCandidates,
+                            includeRiskyLong = includeRiskyLong,
+                            group = group,
+                            picked = picked,
+                            onRescanAccount = onRescanAccount,
+                        )
+                    }
+                }
+        } else {
+            dialogBuilder
+                .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                    if (isCurrent(id)) {
+                        refreshAndLaunchTrialStack(
+                            activity = activity,
+                            id = id,
+                            productMap = productMap,
+                            rawCandidates = rawCandidates,
+                            includeRiskyLong = includeRiskyLong,
+                            group = group,
+                            picked = picked,
+                            onRescanAccount = onRescanAccount,
+                        )
+                    }
+                }
+                .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, picked.map { it.productId }.toSet(), onRescanAccount)
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_cancel), null)
+        }
+        dialogBuilder.show()
     }
 
     private fun refreshAndLaunchTrialStack(
@@ -2146,7 +2187,12 @@ internal class BillingSession(activity: Activity) {
                 .build()
             val label = "stack:${items.size}_trials"
             val traceItems = items.joinToString(",") { "${it.productId}[${it.offerId ?: it.basePlanId}:${it.period}]" }
-            recordLaunchTrace(flow = "trial_stack(${items.size})", itemsSummary = traceItems, mode = "new")
+            recordLaunchTrace(
+                flow = "trial_stack(${items.size})",
+                itemsSummary = traceItems,
+                mode = "new",
+                currencies = items.map { it.currencyCode },
+            )
             pendingTrialStack = PendingTrialStack(
                 productMap = productMap,
                 rawCandidates = rawCandidates,
@@ -2196,13 +2242,19 @@ internal class BillingSession(activity: Activity) {
             val offerHint = item.offerId?.takeIf { it.isNotBlank() } ?: item.basePlanId
             "- ${item.productId} ($offerHint, ${item.period})"
         }
+        val isMultiLineBillingUnavailable = responseCode == BillingClient.BillingResponseCode.BILLING_UNAVAILABLE && failedStack.picked.size > 1
+        val messageRes = if (isMultiLineBillingUnavailable) {
+            R.string.stack_failure_billing_unavailable_message
+        } else {
+            R.string.stack_failure_message
+        }
         onUi(id) { activity ->
             val builder = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
                 .setMessage(
                     text(
                         activity,
-                        R.string.stack_failure_message,
+                        messageRes,
                         trialStackAccountSummary(activity),
                         billingCountryLabel(),
                         failedStack.picked.size,
@@ -2210,31 +2262,42 @@ internal class BillingSession(activity: Activity) {
                         detailLine,
                     ),
                 )
-                .setNegativeButton(text(activity, R.string.action_close), null)
-            if (!AccountHint.isPlayDefaultMode && AccountHint.lastInjectedAccount != null) {
+            if (isMultiLineBillingUnavailable) {
+                val singleLongest = failedStack.picked.last()
                 builder
-                    .setPositiveButton(text(activity, R.string.action_retry_play_default)) { _, _ ->
-                        if (isCurrent(id)) {
-                            switchToPlayDefaultAndRescan(activity, failedStack.onRescanAccount)
-                        }
+                    .setPositiveButton(text(activity, R.string.action_sequential_stack)) { _, _ ->
+                        if (isCurrent(id)) startSequentialProStackFlow()
                     }
-                    .setNeutralButton(text(activity, R.string.action_bisect_presets)) { _, _ ->
+                    .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
                         if (isCurrent(id)) {
-                            showTrialStackPresets(
+                            refreshAndLaunchTrialStack(
                                 activity = activity,
                                 id = id,
                                 productMap = failedStack.productMap,
                                 rawCandidates = failedStack.rawCandidates,
                                 includeRiskyLong = failedStack.includeRiskyLong,
                                 group = failedStack.group,
-                                currentPicked = failedStack.picked,
+                                picked = listOf(singleLongest),
                                 onRescanAccount = failedStack.onRescanAccount,
+                            )
+                        }
+                    }
+                    .setNegativeButton(text(activity, R.string.action_account)) { _, _ ->
+                        if (isCurrent(id)) {
+                            showAccountPicker(
+                                activity = activity,
+                                id = id,
+                                allOffers = emptyList(),
+                                mode = FilterMode.ALL,
+                                rescanOnSelect = false,
+                                onAccountSelected = failedStack.onRescanAccount,
                             )
                         }
                     }
             } else if (failedStack.picked.size > 1) {
                 val singleShortest = failedStack.picked.first()
                 builder
+                    .setNegativeButton(text(activity, R.string.action_close), null)
                     .setPositiveButton(text(activity, R.string.action_test_single_shortest)) { _, _ ->
                         if (isCurrent(id)) {
                             refreshAndLaunchTrialStack(
@@ -2266,6 +2329,7 @@ internal class BillingSession(activity: Activity) {
             } else {
                 val failedSku = failedStack.picked.firstOrNull()?.productId.orEmpty()
                 val nextCandidate = TrialStackPolicy.nextShorterCandidate(failedStack.group.selection.included, failedSku)
+                builder.setNegativeButton(text(activity, R.string.action_close), null)
                 if (nextCandidate != null) {
                     builder.setPositiveButton(text(activity, R.string.action_try_next_sku, nextCandidate.period)) { _, _ ->
                         if (isCurrent(id)) {
@@ -2316,7 +2380,7 @@ internal class BillingSession(activity: Activity) {
             activity = activity,
             id = currentId,
             autoReconnect = false,
-            fetchCountry = false,
+            fetchCountry = true,
             onReady = { billing ->
                 querySingleBatchProducts(billing, currentId, listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID)) { products ->
                     val entries = products.flatMap { product ->
@@ -2550,7 +2614,7 @@ internal class BillingSession(activity: Activity) {
             activity = activity,
             id = currentId,
             autoReconnect = false,
-            fetchCountry = false,
+            fetchCountry = true,
             onReady = { billing ->
                 querySingleBatchProducts(billing, currentId, querySkus) { products ->
                     val entries = products.flatMap { product ->
@@ -2606,6 +2670,15 @@ internal class BillingSession(activity: Activity) {
             }.joinToString("\n")
         }
         val priceText = bundle.ultra.firstPhaseFormattedPrice.ifBlank { "${bundle.ultra.firstPhaseAmountMicros} micros" }
+        val unsupportedRegion = if (bundle.trials.isNotEmpty()) {
+            TrialStackPolicy.multiLineUnsupportedRegion(
+                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
+                currencyCodes = bundle.orderedItems.map { it.currencyCode },
+            )
+        } else {
+            null
+        }
+        val regionNote = unsupportedRegion?.let { text(activity, R.string.stack_multiline_region_warning, it) }.orEmpty()
         val message = text(
             activity,
             R.string.ultra_bundle_confirm,
@@ -2615,7 +2688,7 @@ internal class BillingSession(activity: Activity) {
             bundle.ultra.period,
             bundle.trials.size,
             trialLines,
-        )
+        ) + regionNote
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.ultra_bundle_title))
             .setMessage(message)
@@ -2695,7 +2768,12 @@ internal class BillingSession(activity: Activity) {
                 .setProductDetailsParamsList(paramsList)
                 .build()
             val traceItems = items.joinToString(",") { "${it.productId}[${it.offerId ?: it.basePlanId}:${it.period}]" }
-            recordLaunchTrace(flow = "ultra_bundle(${items.size})", itemsSummary = traceItems, mode = "new")
+            recordLaunchTrace(
+                flow = "ultra_bundle(${items.size})",
+                itemsSummary = traceItems,
+                mode = "new",
+                currencies = items.map { it.currencyCode },
+            )
             executeBillingFlow(
                 activity = activity,
                 billing = billing,
@@ -2711,9 +2789,20 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
-    private fun recordLaunchTrace(flow: String, itemsSummary: String, mode: String) {
+    private fun recordLaunchTrace(
+        flow: String,
+        itemsSummary: String,
+        mode: String,
+        currencies: Collection<String> = emptyList(),
+    ) {
         val injected = AccountHint.resolveInjectionAccount()?.let(AccountHint::mask) ?: "none(play-default)"
-        val trace = "$flow | mode=$mode | accountInject=$injected | items=$itemsSummary"
+        val currencyTag = currencies.mapNotNull { it.trim().uppercase().takeIf(String::isNotEmpty) }.distinct().joinToString(",")
+        val regionSuffix = buildString {
+            val country = cachedCountryCode ?: HookDiagnostics.currentBillingCountry()
+            if (!country.isNullOrBlank()) append(" | country=$country")
+            if (currencyTag.isNotEmpty()) append(" | currency=$currencyTag")
+        }
+        val trace = "$flow | mode=$mode | accountInject=$injected$regionSuffix | items=$itemsSummary"
         HookDiagnostics.recordLastLaunchTrace(trace)
         Log.i(TAG, "Launching Play Billing: $trace")
     }
@@ -3275,7 +3364,8 @@ internal class BillingSession(activity: Activity) {
                 .joinToString("; ")
             val failedStack = pendingTrialStack
             pendingTrialStack = null
-            HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix")
+            val msgSuffix = debugMessage.trim().take(120).takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+            HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix$msgSuffix")
             if (failedStack != null) {
                 showTrialStackFailureDialog(id, responseCode, detail, failedStack)
             }

@@ -2,6 +2,7 @@ package io.github.sheikhmehraann.onepeek
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -263,5 +264,16 @@ class TrialStackPolicyTest {
             bundle!!.orderedItems.map { it.productId },
         )
         assertEquals("tok_ultra_paid", bundle.ultra.offerToken)
+    }
+
+    @Test
+    fun detectsRegionsWherePlayBlocksMultiLineSubscriptions() {
+        assertEquals("IN", TrialStackPolicy.multiLineUnsupportedRegion("in", listOf("USD")))
+        assertEquals("KR", TrialStackPolicy.multiLineUnsupportedRegion("KR", emptyList()))
+        assertEquals("IN (INR)", TrialStackPolicy.multiLineUnsupportedRegion(null, listOf("inr")))
+        assertEquals("KR (KRW)", TrialStackPolicy.multiLineUnsupportedRegion("", listOf("KRW")))
+        assertNull(TrialStackPolicy.multiLineUnsupportedRegion("US", listOf("USD")))
+        assertNull(TrialStackPolicy.multiLineUnsupportedRegion("JP", listOf("JPY")))
+        assertNull(TrialStackPolicy.multiLineUnsupportedRegion(null, emptyList()))
     }
 }

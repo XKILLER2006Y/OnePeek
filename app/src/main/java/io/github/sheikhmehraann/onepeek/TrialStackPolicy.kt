@@ -67,6 +67,8 @@ internal object TrialStackPolicy {
     const val SUBS_VARIANT_PRODUCT_ID = "g1.2tb.ai.subs_variant"
     const val ULTRA_30TB_PRODUCT_ID = "g1.ai.pro"
     const val ULTRA_20TB_PRODUCT_ID = "g1.20tb.v2"
+    val multiLineUnsupportedCountries: Set<String> = setOf("IN", "KR")
+    val multiLineUnsupportedCurrencies: Set<String> = setOf("INR", "KRW")
     val ultraBundleProducts: List<Pair<String, String>> = listOf(
         "30 TB (g1.ai.pro)" to ULTRA_30TB_PRODUCT_ID,
         "20 TB (g1.20tb.v2)" to ULTRA_20TB_PRODUCT_ID,
@@ -522,6 +524,20 @@ internal object TrialStackPolicy {
             trials = trialSelection.included,
             ultra = resolvedUltra,
         )
+    }
+
+    fun multiLineUnsupportedRegion(
+        countryCode: String?,
+        currencyCodes: Collection<String> = emptyList(),
+    ): String? {
+        val country = countryCode?.trim()?.uppercase().orEmpty()
+        if (country in multiLineUnsupportedCountries) return country
+        val currencies = currencyCodes.mapNotNull { it.trim().uppercase().takeIf(String::isNotEmpty) }.toSet()
+        return when {
+            "INR" in currencies -> "IN (INR)"
+            "KRW" in currencies -> "KR (KRW)"
+            else -> null
+        }
     }
 
     private fun isPreferredOffer(candidate: TrialStackCandidate, existing: TrialStackCandidate): Boolean {

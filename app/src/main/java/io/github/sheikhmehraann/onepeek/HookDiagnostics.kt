@@ -68,6 +68,10 @@ internal object HookDiagnostics {
         }
     }
 
+    fun clearBillingCountry() {
+        billingCountry = null
+    }
+
     fun currentBillingCountry(): String? = billingCountry
 
     fun installedHooks(): List<String> = synchronized(installed) { installed.toList() }
