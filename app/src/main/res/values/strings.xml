@@ -55,7 +55,7 @@
     <string name="stack_conflict_title">Existing Google One subscription on this account</string>
     <string name="stack_conflict_message">Account %1$s already has active Google One subscription(s):\n%2$s\n\nLaunching a multi-trial stack on an account with an existing subscription causes Google Play to reject the cart (\'The selected items cannot be purchased together\').\n\nTap Account to switch to a clean account, or manage existing plans first.</string>
     <string name="stack_account_mismatch_note">\n\nNotice: Pinned account (%1$s) differs from Google One observed account (%2$s).</string>
-    <string name="stack_account_unpinned_note">\n\nMode: Play Store native account (no accountName override, matching hoangsvit/google-ai). Ensure Google Play Store itself is signed into the target account.</string>
+    <string name="stack_account_unpinned_note">\n\nWarning: No Google One account detected yet (or Play Default mode is active). On multi-account devices, Play Store falls back to the account that originally installed Google One (or account #0). Tap Back -&gt; Presets -&gt; Switch Account to pin your exact email.</string>
     <string name="stack_refresh_partial_title">Some Selected Trials Are Unavailable</string>
     <string name="stack_refresh_partial_message">Fresh Play Billing check dropped unavailable or paid-only SKU(s):\n%1$s\n\nLaunching a multi-item cart with an unavailable SKU causes Play to reject the entire cart (\"The item you requested is not available for purchase\"). Continue with the %2$d remaining $0 trial(s)?</string>
     <string name="stack_refresh_all_unavailable">Fresh Play Billing check returned no eligible $0 free-trial offers for:\n%1$s\n\nPlay rejected or withdrew these offers on the active account or country. Try another clean account or open the No-Trial Guide.</string>
@@ -154,7 +154,7 @@
     <string name="dialog_account_title">Account for Offers &amp; Checkout</string>
     <string name="account_auto_detected">Auto: follow Google One (%1$s)</string>
     <string name="account_auto_pending">Auto: follow Google One (not detected yet)</string>
-    <string name="account_play_default">Play Store active (no accountName override)</string>
+    <string name="account_play_default">Play Store installer/first account (no accountName)</string>
     <string name="account_auto_short">Auto (%1$s)</string>
     <string name="account_auto_pending_short">Auto (Play default)</string>
     <string name="account_play_default_short">Play Store default</string>

@@ -931,8 +931,7 @@ internal class BillingSession(activity: Activity) {
         return text(activity, R.string.account_auto_short, observed)
     }
 
-    private fun trialStackAccountSummary(activity: Activity): String = AccountHint.resolveInjectionAccount()
-        ?: text(activity, R.string.account_play_default_short)
+    private fun trialStackAccountSummary(activity: Activity): String = accountSummary(activity)
 
     private fun showAccountPicker(
         activity: Activity,
@@ -1580,9 +1579,10 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
-        // Match hoangsvit/google-ai wire parity: do not auto-inject Google One's observed
-        // accountName into Play Billing bundles unless the user explicitly pinned an account.
-        AccountHint.setAutoInjectionSuppressed(true)
+        // Phonesky Lskr.f (FirstPartyOnPbl): Google One passes accountName so multi-account
+        // devices bill the active Google One account instead of falling back to the installer
+        // or first device account. Users can still opt out via Play Default mode.
+        AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
         val querySkus = when {
@@ -1633,7 +1633,7 @@ internal class BillingSession(activity: Activity) {
         includeRiskyLong: Boolean,
         onRescanAccount: () -> Unit,
     ) {
-        AccountHint.setAutoInjectionSuppressed(true)
+        AccountHint.setAutoInjectionSuppressed(false)
         val groups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = includeRiskyLong)
         if (groups.isEmpty()) {
             val hasRiskyOnly = !includeRiskyLong && TrialStackPolicy.hasExcludedRiskyLong(rawCandidates)
@@ -1993,7 +1993,7 @@ internal class BillingSession(activity: Activity) {
         onRescanAccount: () -> Unit,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
-        AccountHint.setAutoInjectionSuppressed(true)
+        AccountHint.setAutoInjectionSuppressed(false)
         toastShort(R.string.status_refreshing_offer)
         // Fresh BillingClient without auto-reconnect or concurrent queries, matching hoangsvit/google-ai --launch.
         connectBilling(
@@ -2308,7 +2308,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
-        AccountHint.setAutoInjectionSuppressed(true)
+        AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
 
@@ -2541,7 +2541,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
-        AccountHint.setAutoInjectionSuppressed(true)
+        AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
         val querySkus = TrialStackPolicy.safeProCandidateSkus + ultraProductId
@@ -2634,7 +2634,7 @@ internal class BillingSession(activity: Activity) {
         reviewed: UltraBundleSelection,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
-        AccountHint.setAutoInjectionSuppressed(true)
+        AccountHint.setAutoInjectionSuppressed(false)
         toastShort(R.string.status_refreshing_offer)
         val querySkus = reviewed.orderedItems.map { it.productId }
         connectBilling(
