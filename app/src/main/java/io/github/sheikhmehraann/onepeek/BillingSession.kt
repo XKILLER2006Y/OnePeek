@@ -2968,9 +2968,12 @@ internal class BillingSession(activity: Activity) {
         val itemSummary = spec.items.mapIndexed { index, item ->
             val desc = when {
                 item.keep -> "keep existing"
+
                 item.replaceFrom != null && item.replacementMode == PlanAPolicy.MODE_CHARGE_PRORATED_PRICE ->
                     "replace ${item.replaceFrom} (charge prorated price)"
+
                 item.replaceFrom != null -> "replace ${item.replaceFrom} (without proration)"
+
                 else -> "new regular line"
             }
             "${index + 1}. ${item.productId} ($desc)"
