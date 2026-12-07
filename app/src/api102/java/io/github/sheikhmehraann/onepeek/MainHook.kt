@@ -77,6 +77,30 @@ class MainHook : XposedModule() {
             }
             result
         }
+
+        installPurchaseHarvestHook(param.classLoader)
+    }
+
+    private fun installPurchaseHarvestHook(classLoader: ClassLoader?) {
+        if (classLoader == null) return
+        try {
+            val purchaseClass = Class.forName("com.android.billingclient.api.Purchase", false, classLoader)
+            for (ctor in purchaseClass.declaredConstructors) {
+                hook(ctor)
+                    .setId("onepeek.purchase.harvest")
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val res = chain.proceed()
+                        OverlayController.onHostPurchaseConstructed(chain.thisObject)
+                        res
+                    }
+            }
+            HookDiagnostics.recordHookInstalled("onepeek.purchase.harvest")
+        } catch (t: Throwable) {
+            val reason = "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+            HookDiagnostics.recordHookFailed("onepeek.purchase.harvest", reason)
+            Log.w(OverlayController.TAG, "Hook onepeek.purchase.harvest failed: $reason")
+        }
     }
 
     private fun installHook(id: String, methodProvider: () -> Method, hooker: XposedInterface.Hooker) {

@@ -37,9 +37,15 @@ internal object OverlayController {
 
     private val excludedActivities = setOf(
         "com.android.play.core.common.PlayCoreDialogWrapperActivity",
+        "com.google.android.apps.subscriptions.red.LauncherActivity",
+        "com.google.android.apps.subscriptions.red.deeplink.DeepLink",
+        "com.google.android.apps.subscriptions.red.deeplink.ExplicitDeepLink",
         "com.google.android.apps.subscriptions.red.sdk.TransparentGoogleOneSdkActivity",
         "com.google.android.gms.common.api.GoogleApiActivity",
         "com.google.android.libraries.notifications.entrypoints.systemtray.SystemTrayActivity",
+        "com.google.android.libraries.onegoogle.accountmanagement.AddAccountActivity",
+        "com.google.apps.tiktok.account.ui.modalselector.SelectAccountActivity",
+        "com.google.apps.tiktok.account.ui.onegoogle.expresssignin.selector.ExpressSignInActivity",
         "com.google.apps.tiktok.nav.gateway.AnimatedGatewayActivity",
         "com.google.apps.tiktok.nav.gateway.GatewayActivity",
     )
@@ -85,6 +91,28 @@ internal object OverlayController {
             key as? String,
             value as? String,
         )
+    }
+
+    fun onHostPurchaseConstructed(purchase: Any?) {
+        if (purchase == null) return
+        val rawJson = runCatching {
+            var found: String? = null
+            for (field in purchase.javaClass.declaredFields) {
+                val typeName = field.type.name
+                if (typeName == "org.json.JSONObject" || field.type == String::class.java) {
+                    field.isAccessible = true
+                    val text = field.get(purchase)?.toString()
+                    if (!text.isNullOrBlank() && text.startsWith("{") && "\"purchaseToken\"" in text) {
+                        found = text
+                        break
+                    }
+                }
+            }
+            found
+        }.getOrNull() ?: return
+        if (SubscriptionPolicy.recordHarvestedJson(rawJson)) {
+            Log.i(TAG, "Captured active Google One purchase record from host billing callback")
+        }
     }
 
     internal fun shouldAttachClassName(className: String): Boolean {

@@ -164,6 +164,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.menu_ultra_scan, ultraSkus.size),
             text(activity, R.string.menu_full_scan, allSkus.size),
             text(activity, R.string.menu_stack_trials),
+            text(activity, R.string.menu_sequential_stack),
             text(activity, R.string.menu_plan_a),
             text(activity, R.string.menu_custom_sku),
             text(activity, R.string.menu_account, accountSummary(activity)),
@@ -179,12 +180,13 @@ internal class BillingSession(activity: Activity) {
                     1 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
                     2 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
                     3 -> startTrialStackFlow()
-                    4 -> showPlanAMenu()
-                    5 -> showCustomSkuDialog(activity)
-                    6 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
-                    7 -> queryActiveSubscriptions()
-                    8 -> showPaymentsGuide(activity)
-                    9 -> showDiagnostics()
+                    4 -> startSequentialProStackFlow()
+                    5 -> showPlanAMenu()
+                    6 -> showCustomSkuDialog(activity)
+                    7 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    8 -> queryActiveSubscriptions()
+                    9 -> showPaymentsGuide(activity)
+                    10 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -1293,14 +1295,15 @@ internal class BillingSession(activity: Activity) {
                     val records = list
                         .map(::toRecord)
                         .filter { it.packageName == SubscriptionPolicy.GOOGLE_ONE_PACKAGE }
-                    onResult(true, records)
+                    onResult(true, SubscriptionPolicy.mergeWithHarvested(records))
                 }
             }
         } catch (t: Throwable) {
             if (done.compareAndSet(false, true)) {
                 uiHandler.removeCallbacks(watchdog)
                 Log.w(TAG, "Active subscription check threw", t)
-                if (isCurrent(id)) onResult(false, emptyList())
+                val fallback = SubscriptionPolicy.harvestedRecords()
+                if (isCurrent(id)) onResult(fallback.isNotEmpty(), fallback)
             }
         }
     }
@@ -1778,6 +1781,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.preset_select_all),
             riskyToggleLabel,
             text(activity, R.string.preset_scan_all_tiers),
+            text(activity, R.string.preset_sequential_stack),
             text(activity, R.string.preset_play_default_account),
             text(activity, R.string.preset_switch_account),
         )
@@ -1795,8 +1799,9 @@ internal class BillingSession(activity: Activity) {
                     6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, allItems.map { it.productId }.toSet(), onRescanAccount)
                     7 -> toggleTrialStackRiskyLong(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
                     8 -> startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = true)
-                    9 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
-                    10 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    9 -> startSequentialProStackFlow()
+                    10 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
+                    11 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
@@ -2279,6 +2284,150 @@ internal class BillingSession(activity: Activity) {
             }
             builder.show()
         }
+    }
+
+    private fun startSequentialProStackFlow() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        AccountHint.setAutoInjectionSuppressed(true)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_trial_stack)
+
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, currentId, listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID)) { products ->
+                    val entries = products.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
+                        }
+                    }
+                    val entryByOfferKey = entries.associateBy {
+                        "${it.product.productId}|${it.details.offerId.orEmpty().lowercase()}"
+                    }
+                    val steps = TrialStackPolicy.selectSequentialVariantOffers(toTrialStackCandidates(entries))
+                    queryGoogleOneRecords(billing, currentId) { _, records ->
+                        onUi(currentId) { currentActivity ->
+                            showSequentialProStackDialog(
+                                activity = currentActivity,
+                                id = currentId,
+                                steps = steps,
+                                entryByOfferKey = entryByOfferKey,
+                                activeRecords = records,
+                            )
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun showSequentialProStackDialog(
+        activity: Activity,
+        id: Int,
+        steps: List<TrialStackCandidate>,
+        entryByOfferKey: Map<String, OfferEntry>,
+        activeRecords: List<SubscriptionRecord>,
+    ) {
+        if (steps.isEmpty()) {
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.seq_stack_title))
+                .setMessage(text(activity, R.string.seq_stack_empty, trialStackAccountSummary(activity)))
+                .setPositiveButton(text(activity, R.string.action_stack_trials)) { _, _ ->
+                    if (isCurrent(id)) startTrialStackFlow()
+                }
+                .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
+                            startSequentialProStackFlow()
+                        }
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_ok), null)
+                .show()
+            return
+        }
+        val activeSub = SubscriptionPolicy.findReplaceable(activeRecords).firstOrNull()
+            ?: activeRecords.firstOrNull { it.isPurchased && it.purchaseToken.isNotBlank() }
+        val modeTag = if (activeSub != null) "upgrade mode=5" else "new sub"
+        val labels = steps.mapIndexed { idx, item ->
+            "${idx + 1}. ${item.offerId ?: item.basePlanId} | ${item.period} -> ${item.recurringPeriod} [$modeTag]"
+        }.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.seq_stack_title))
+            .setItems(labels) { _, index ->
+                if (!isCurrent(id)) return@setItems
+                val chosen = steps[index]
+                val offerEntry = entryByOfferKey["${chosen.productId}|${chosen.offerId.orEmpty().lowercase()}"] ?: return@setItems
+                confirmSequentialProStep(activity, id, chosen, offerEntry, activeSub)
+            }
+            .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                if (isCurrent(id)) {
+                    showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
+                        startSequentialProStackFlow()
+                    }
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_close), null)
+            .show()
+    }
+
+    private fun confirmSequentialProStep(
+        activity: Activity,
+        id: Int,
+        step: TrialStackCandidate,
+        offerEntry: OfferEntry,
+        activeSub: SubscriptionRecord?,
+    ) {
+        val offerLabel = step.offerId ?: step.basePlanId
+        val message = if (activeSub == null) {
+            text(activity, R.string.seq_stack_confirm_new, trialStackAccountSummary(activity), offerLabel, step.period)
+        } else {
+            val warn = if (!activeSub.isAutoRenewing) text(activity, R.string.seq_stack_autorenew_warning) else ""
+            text(
+                activity,
+                R.string.seq_stack_confirm_upgrade,
+                trialStackAccountSummary(activity),
+                formatRecordLabel(activeSub),
+                offerLabel,
+                step.period,
+                warn,
+            )
+        }
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.seq_stack_title))
+            .setMessage(message)
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                if (!isCurrent(id)) return@setPositiveButton
+                val replacement = activeSub?.let {
+                    ReplacementRequest(
+                        oldSubscription = it,
+                        prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
+                    )
+                }
+                connectBilling(
+                    activity = activity,
+                    id = id,
+                    autoReconnect = false,
+                    fetchCountry = false,
+                    onReady = { freshBilling ->
+                        refreshOfferAndLaunch(activity, freshBilling, id, offerEntry, replacement)
+                    },
+                    onConnectFailed = { code, msg ->
+                        showErrorDialog(id, text(activity, R.string.error_connect_failed, code, msg))
+                    },
+                )
+            }
+            .show()
     }
 
     private fun showPlanAMenu() {

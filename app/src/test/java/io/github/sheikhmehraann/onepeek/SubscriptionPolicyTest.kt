@@ -107,4 +107,21 @@ class SubscriptionPolicyTest {
         )
         assertTrue(afterRevocation.isEmpty())
     }
+
+    @Test
+    fun parsesAndMergesHarvestedHostPurchaseJson() {
+        SubscriptionPolicy.clearHarvested()
+        val raw = """{"orderId":"SOP.1234-5678","packageName":"com.google.android.apps.subscriptions.red","productId":"g1.2tb.ai.subs_variant","purchaseTime":1700000005000,"purchaseState":0,"purchaseToken":"tok_harvested_1234567890abcdef","autoRenewing":true,"acknowledged":true}"""
+        assertTrue(SubscriptionPolicy.recordHarvestedJson(raw))
+        val merged = SubscriptionPolicy.mergeWithHarvested(emptyList())
+        assertEquals(1, merged.size)
+        assertEquals("tok_harvested_1234567890abcdef", merged.first().purchaseToken)
+        assertEquals(listOf("g1.2tb.ai.subs_variant"), merged.first().products)
+        assertTrue(merged.first().isPurchased)
+        assertTrue(merged.first().isAutoRenewing)
+
+        val live = record(purchaseToken = "tok_live_query_1234567890")
+        assertEquals(listOf(live), SubscriptionPolicy.mergeWithHarvested(listOf(live)))
+        SubscriptionPolicy.clearHarvested()
+    }
 }

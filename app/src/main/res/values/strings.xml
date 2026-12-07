@@ -9,6 +9,7 @@
     <string name="menu_ultra_scan">Ultra Plans &amp; Trials Scan (%1$d SKUs)</string>
     <string name="menu_full_scan">Full Catalog Scan (%1$d SKUs)</string>
     <string name="menu_stack_trials">Stack Free Trials by Tier (1 Checkout)</string>
+    <string name="menu_sequential_stack">Sequential Pro Stack (12+6+6m, 1-by-1)</string>
     <string name="menu_plan_a">Multi-Line Ultra (Plan A)</string>
     <string name="menu_custom_sku">Add Custom SKU</string>
     <string name="menu_account">Account: %1$s</string>
@@ -38,6 +39,7 @@
     <string name="preset_include_p15m">Include 15m/18m Offers (Risky Opt-In)</string>
     <string name="preset_exclude_p15m">Exclude 15m/18m Offers (Safe Default)</string>
     <string name="preset_scan_all_tiers">Scan All Tiers (AI Plus / Storage)</string>
+    <string name="preset_sequential_stack">Try Sequential 1-by-1 Stack (subs_variant)</string>
     <string name="preset_play_default_account">Use Play Store Active Account (No Override)</string>
     <string name="preset_switch_account">Switch Account &amp; Rescan</string>
     <string name="action_presets">Presets</string>
@@ -62,6 +64,11 @@
     <string name="action_bisect_presets">Bisect / Presets</string>
     <string name="action_try_next_sku">Try Next (%1$s)</string>
     <string name="action_retry_play_default">Retry w/ Play Default</string>
+    <string name="seq_stack_title">Sequential Pro Stack (subs_variant)</string>
+    <string name="seq_stack_empty">No $0 free-trial offers were returned on g1.2tb.ai.subs_variant for %1$s.\n\nEnsure Google Play Store is on an eligible clean account/country, or try Stack Free Trials by Tier.</string>
+    <string name="seq_stack_confirm_new">Account: %1$s\nMode: Step 1 New Single-SKU Checkout\nSKU: g1.2tb.ai.subs_variant (%2$s | %3$s)\n\nLaunches a standard single-item checkout (no multi-SKU cart). Confirm $0.00 today in Google Play. Keep auto-renew ON if you plan to stack +6m steps next.</string>
+    <string name="seq_stack_confirm_upgrade">Account: %1$s\nMode: Upgrade Stack (CHARGE_FULL_PRICE=5)\nExisting plan: %2$s\nNext offer: g1.2tb.ai.subs_variant (%3$s | %4$s)%5$s\n\nLaunches a single-item Play Billing upgrade that extends your existing subscription when eligible. Verify $0.00 today and the extended renewal date in Google Play before confirming.</string>
+    <string name="seq_stack_autorenew_warning">\n\nWarning: Auto-renew appears OFF on your existing subscription. Google Play may reject stacking until auto-renew is active.</string>
     <string name="plan_a_title">Multi-Line Ultra (Plan A)</string>
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -&gt; g1.ai.pro).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>

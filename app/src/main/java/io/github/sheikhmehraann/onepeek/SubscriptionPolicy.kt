@@ -1,5 +1,7 @@
 package io.github.sheikhmehraann.onepeek
 
+import java.util.concurrent.ConcurrentHashMap
+
 internal data class SubscriptionRecord(
     val orderId: String,
     val packageName: String,
@@ -31,6 +33,13 @@ internal data class HistoryRecord(
 internal object SubscriptionPolicy {
     const val GOOGLE_ONE_PACKAGE = OverlayController.GOOGLE_ONE_PACKAGE
 
+    private val harvestedByToken = ConcurrentHashMap<String, SubscriptionRecord>()
+    private val strFieldRegexCache = ConcurrentHashMap<String, Regex>()
+    private val productIdsArrayRegex = Regex("\"productIds\"\\s*:\\s*\\[([^\\]]*)\\]")
+    private val quotedItemRegex = Regex("\"([^\"]+)\"")
+    private val longFieldRegexCache = ConcurrentHashMap<String, Regex>()
+    private val boolFieldRegexCache = ConcurrentHashMap<String, Regex>()
+
     fun isReplaceable(record: SubscriptionRecord): Boolean = record.isPurchased &&
         record.isAcknowledged &&
         record.packageName == GOOGLE_ONE_PACKAGE &&
@@ -53,6 +62,97 @@ internal object SubscriptionPolicy {
 
     fun hasPriorHistoryForSku(history: List<HistoryRecord>, productId: String): Boolean = productId.isNotBlank() &&
         history.any { productId in it.products }
+
+    fun parsePurchaseJson(rawJson: String?): SubscriptionRecord? {
+        if (rawJson.isNullOrBlank()) return null
+        val token = extractJsonString(rawJson, "purchaseToken") ?: return null
+        if (token.length < 16) return null
+        val pkg = extractJsonString(rawJson, "packageName") ?: GOOGLE_ONE_PACKAGE
+        if (pkg != GOOGLE_ONE_PACKAGE) return null
+        val products = extractProductIds(rawJson)
+        if (products.isEmpty()) return null
+        val rawState = extractJsonLong(rawJson, "purchaseState")?.toInt() ?: 0
+        // Play JSON uses 0 = PURCHASED, 1 = CANCELED, 2 = PENDING; Billing Purchase uses 1 = PURCHASED, 2 = PENDING.
+        val normalizedState = when (rawState) {
+            0 -> SubscriptionRecord.STATE_PURCHASED
+            2 -> SubscriptionRecord.STATE_PENDING
+            else -> SubscriptionRecord.STATE_UNSPECIFIED
+        }
+        return SubscriptionRecord(
+            orderId = extractJsonString(rawJson, "orderId").orEmpty(),
+            packageName = pkg,
+            products = products,
+            purchaseToken = token,
+            purchaseState = normalizedState,
+            isAutoRenewing = extractJsonBool(rawJson, "autoRenewing") ?: true,
+            isAcknowledged = extractJsonBool(rawJson, "acknowledged") ?: true,
+            purchaseTime = extractJsonLong(rawJson, "purchaseTime") ?: 0L,
+        )
+    }
+
+    fun recordHarvestedJson(rawJson: String?): Boolean {
+        val parsed = parsePurchaseJson(rawJson) ?: return false
+        if (!parsed.isPurchased && !parsed.isPending) return false
+        val previous = harvestedByToken.put(parsed.purchaseToken, parsed)
+        return previous == null || previous != parsed
+    }
+
+    fun harvestedRecords(): List<SubscriptionRecord> = harvestedByToken.values
+        .sortedByDescending { it.purchaseTime }
+
+    fun mergeWithHarvested(queried: List<SubscriptionRecord>): List<SubscriptionRecord> {
+        val byToken = LinkedHashMap<String, SubscriptionRecord>()
+        for (record in queried) {
+            if (record.purchaseToken.isNotBlank()) {
+                byToken[record.purchaseToken] = record
+            }
+        }
+        if (byToken.isEmpty()) {
+            for (record in harvestedRecords()) {
+                byToken.putIfAbsent(record.purchaseToken, record)
+            }
+        }
+        return byToken.values.toList()
+    }
+
+    fun clearHarvested() {
+        harvestedByToken.clear()
+    }
+
+    private fun extractJsonString(json: String, field: String): String? {
+        val regex = strFieldRegexCache.computeIfAbsent(field) {
+            Regex("\"$it\"\\s*:\\s*\"([^\"]+)\"")
+        }
+        return regex.find(json)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractJsonLong(json: String, field: String): Long? {
+        val regex = longFieldRegexCache.computeIfAbsent(field) {
+            Regex("\"$it\"\\s*:\\s*(-?\\d+)")
+        }
+        return regex.find(json)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    }
+
+    private fun extractJsonBool(json: String, field: String): Boolean? {
+        val regex = boolFieldRegexCache.computeIfAbsent(field) {
+            Regex("\"$it\"\\s*:\\s*(true|false)")
+        }
+        return regex.find(json)?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+    }
+
+    private fun extractProductIds(json: String): List<String> {
+        val arrayMatch = productIdsArrayRegex.find(json)
+        if (arrayMatch != null) {
+            val items = quotedItemRegex.findAll(arrayMatch.groupValues[1])
+                .map { it.groupValues[1].trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+            if (items.isNotEmpty()) return items
+        }
+        val single = extractJsonString(json, "productId")
+        return if (single != null) listOf(single) else emptyList()
+    }
 
     fun findCheckoutRecords(
         records: List<SubscriptionRecord>,

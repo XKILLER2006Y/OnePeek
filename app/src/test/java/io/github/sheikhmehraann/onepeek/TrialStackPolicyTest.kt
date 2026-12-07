@@ -205,5 +205,20 @@ class TrialStackPolicyTest {
         assertTrue(TrialStackPolicy.safeProCandidateSkus.size <= SkuCatalog.BATCH_SIZE)
         assertFalse(TrialStackPolicy.P15M_PRODUCT_ID in TrialStackPolicy.safeProCandidateSkus)
         assertFalse(TrialStackPolicy.P18M_PRODUCT_ID in TrialStackPolicy.safeProCandidateSkus)
+
+        val seq = TrialStackPolicy.selectSequentialVariantOffers(
+            listOf(
+                candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-2", offerToken = "t3"),
+                candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft", offerToken = "t1"),
+                candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-ss-2026", offerToken = "t4"),
+                candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft", offerToken = "t2"),
+                candidate("g1.2tb.ai.subs_variant", "P1M", offerId = null, offerToken = "t_paid", micros = 19_990_000L),
+                candidate("g1.2tb.ai.12months_eft", "P1Y", offerId = "eft-12months", offerToken = "other_sku"),
+            ),
+        )
+        assertEquals(
+            listOf("12months-eft", "6months-eft", "6months-eft-2", "6months-eft-ss-2026"),
+            seq.map { it.offerId },
+        )
     }
 }

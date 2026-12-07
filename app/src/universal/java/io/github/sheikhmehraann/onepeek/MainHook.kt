@@ -23,6 +23,7 @@ class MainHook :
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != OverlayController.GOOGLE_ONE_PACKAGE) return
+        if (lpparam.processName != OverlayController.GOOGLE_ONE_PACKAGE) return
         if (!installed.compareAndSet(false, true)) return
 
         val xposedVersion = runCatching { XposedBridge.getXposedVersion() }.getOrDefault(-1)
@@ -87,6 +88,28 @@ class MainHook :
                     }
                 }
             }
+        }
+
+        installPurchaseHarvestHook(lpparam.classLoader)
+    }
+
+    private fun installPurchaseHarvestHook(classLoader: ClassLoader?) {
+        if (classLoader == null) return
+        try {
+            val purchaseClass = Class.forName("com.android.billingclient.api.Purchase", false, classLoader)
+            XposedBridge.hookAllConstructors(
+                purchaseClass,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        OverlayController.onHostPurchaseConstructed(param.thisObject)
+                    }
+                },
+            )
+            HookDiagnostics.recordHookInstalled("onepeek.purchase.harvest")
+        } catch (t: Throwable) {
+            val reason = "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+            HookDiagnostics.recordHookFailed("onepeek.purchase.harvest", reason)
+            Log.w(OverlayController.TAG, "Hook onepeek.purchase.harvest failed: $reason")
         }
     }
 
