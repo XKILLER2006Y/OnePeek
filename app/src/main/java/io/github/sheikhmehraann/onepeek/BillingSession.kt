@@ -705,13 +705,12 @@ internal class BillingSession(activity: Activity) {
         try {
             val pendingParams = PendingPurchasesParams.newBuilder()
                 .enableOneTimeProducts()
-                .enablePrepaidPlans()
                 .build()
             val billing = BillingClient.newBuilder(activity.applicationContext)
                 .setListener(
                     PurchasesUpdatedListener { result, purchases ->
                         handleCheckoutCallback(
-                            id = id,
+                            id = requestId,
                             responseCode = result.responseCode,
                             subResponseCode = result.onPurchasesUpdatedSubResponseCode,
                             callbackPurchases = purchases.orEmpty(),
@@ -912,6 +911,9 @@ internal class BillingSession(activity: Activity) {
     }
 
     private fun accountSummary(activity: Activity): String {
+        if (AccountHint.isPlayDefaultMode) {
+            return text(activity, R.string.account_play_default_short)
+        }
         AccountHint.selectedAccount?.let { return it }
         val observed = AccountHint.observedAccount
             ?: return text(activity, R.string.account_auto_pending_short)
@@ -933,15 +935,25 @@ internal class BillingSession(activity: Activity) {
         } else {
             text(activity, R.string.account_auto_pending)
         }
-        val entries = (listOf(autoLabel) + accounts).toTypedArray()
+        val playDefaultLabel = text(activity, R.string.account_play_default)
+        val entries = (listOf(autoLabel, playDefaultLabel) + accounts).toTypedArray()
         val selected = AccountHint.selectedAccount
-        val checked = if (selected == null) 0 else accounts.indexOf(selected).let { if (it < 0) 0 else it + 1 }
+        val checked = when {
+            AccountHint.isPlayDefaultMode -> 1
+            selected == null -> 0
+            else -> accounts.indexOf(selected).let { if (it < 0) 0 else it + 2 }
+        }
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.dialog_account_title))
             .setSingleChoiceItems(entries, checked) { dialog, index ->
                 dialog.dismiss()
                 if (!isCurrent(id)) return@setSingleChoiceItems
-                AccountHint.select(activity, if (index == 0) null else accounts[index - 1])
+                val choice = when (index) {
+                    0 -> null
+                    1 -> AccountHint.MODE_PLAY_DEFAULT
+                    else -> accounts[index - 2]
+                }
+                AccountHint.select(activity, choice)
                 client?.endConnection()
                 client = null
                 suspendedTokens = emptySet()
@@ -975,7 +987,11 @@ internal class BillingSession(activity: Activity) {
             "${info.versionName.orEmpty()} ($code)"
         }.getOrDefault("unknown")
 
-        val maskedEffective = AccountHint.effectiveAccount?.let(AccountHint::mask) ?: "Auto (Play default)"
+        val maskedEffective = if (AccountHint.isPlayDefaultMode) {
+            "Play Store default (no override)"
+        } else {
+            AccountHint.effectiveAccount?.let(AccountHint::mask) ?: "Auto (Play default)"
+        }
         val maskedObserved = AccountHint.observedAccount?.let(AccountHint::mask) ?: "none observed yet"
         return HookDiagnostics.formatReport(
             moduleVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.COMMIT_HASH})",
@@ -1866,7 +1882,7 @@ internal class BillingSession(activity: Activity) {
             val observed = AccountHint.observedAccount
             if (selected != null && observed != null && selected != observed) {
                 append(text(activity, R.string.stack_account_mismatch_note, selected, observed))
-            } else if (AccountHint.effectiveAccount == null) {
+            } else if (AccountHint.effectiveAccount == null && !AccountHint.isPlayDefaultMode) {
                 append(text(activity, R.string.stack_account_unpinned_note))
             }
         }
@@ -2097,7 +2113,12 @@ internal class BillingSession(activity: Activity) {
             BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE -> "SERVICE_UNAVAILABLE (2)"
             else -> "CODE $responseCode"
         }
-        val detailLine = if (detail.isNotBlank()) "$codeLabel ($detail)" else codeLabel
+        val injectedHint = AccountHint.lastInjectedAccount?.let(AccountHint::mask) ?: "none (Play Store active)"
+        val detailLine = buildString {
+            append(codeLabel)
+            if (detail.isNotBlank()) append(" ($detail)")
+            append(" | accountName=$injectedHint")
+        }
         val skuLines = failedStack.picked.joinToString("\n") { item ->
             val offerHint = item.offerId?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
             "- ${item.productId}$offerHint"
@@ -2164,6 +2185,15 @@ internal class BillingSession(activity: Activity) {
                                 picked = listOf(nextCandidate),
                                 onRescanAccount = failedStack.onRescanAccount,
                             )
+                        }
+                    }
+                } else if (!AccountHint.isPlayDefaultMode && AccountHint.lastInjectedAccount != null) {
+                    builder.setPositiveButton(text(activity, R.string.action_retry_play_default)) { _, _ ->
+                        if (isCurrent(id)) {
+                            AccountHint.select(activity, AccountHint.MODE_PLAY_DEFAULT)
+                            client?.endConnection()
+                            client = null
+                            failedStack.onRescanAccount()
                         }
                     }
                 } else {

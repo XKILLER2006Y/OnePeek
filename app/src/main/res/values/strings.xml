@@ -59,6 +59,7 @@
     <string name="action_test_single_longest">Test 1 SKU (Longest)</string>
     <string name="action_bisect_presets">Bisect / Presets</string>
     <string name="action_try_next_sku">Try Next (%1$s)</string>
+    <string name="action_retry_play_default">Retry w/ Play Default</string>
     <string name="plan_a_title">Multi-Line Ultra (Plan A)</string>
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -&gt; g1.ai.pro).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>
@@ -128,8 +129,10 @@
     <string name="dialog_account_title">Account for Offers &amp; Checkout</string>
     <string name="account_auto_detected">Auto: follow Google One (%1$s)</string>
     <string name="account_auto_pending">Auto: follow Google One (not detected yet)</string>
+    <string name="account_play_default">Play Store active (no accountName override)</string>
     <string name="account_auto_short">Auto (%1$s)</string>
     <string name="account_auto_pending_short">Auto (Play default)</string>
+    <string name="account_play_default_short">Play Store default</string>
     <string name="dialog_custom_sku_title">Add Custom SKU</string>
     <string name="dialog_custom_sku_message">Enter one or more Google One subscription SKUs separated by commas or spaces.</string>
     <string name="hint_custom_sku">g1.play.20tb, g1.play.ai.pro, g1.20tb.v2</string>

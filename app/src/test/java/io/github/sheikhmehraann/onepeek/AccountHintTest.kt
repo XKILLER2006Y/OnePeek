@@ -49,4 +49,20 @@ class AccountHintTest {
         assertFalse(AccountHint.isModuleBillingVersionWrite("playBillingLibraryVersion", "9.2.1"))
         assertFalse(AccountHint.isModuleBillingVersionWrite("otherKey", "9.1.0"))
     }
+
+    @Test
+    fun supportsPlayDefaultNoOverrideModeWithoutDroppingObservedAccount() {
+        assertTrue(AccountHint.recordObserved("observed@gmail.com"))
+        assertEquals("observed@gmail.com", AccountHint.effectiveAccount)
+        assertFalse(AccountHint.isPlayDefaultMode)
+
+        AccountHint.setSelectedForTest(AccountHint.MODE_PLAY_DEFAULT)
+        assertTrue(AccountHint.isPlayDefaultMode)
+        assertNull(AccountHint.effectiveAccount)
+        assertEquals("observed@gmail.com", AccountHint.observedAccount)
+
+        AccountHint.setSelectedForTest(null)
+        assertFalse(AccountHint.isPlayDefaultMode)
+        assertEquals("observed@gmail.com", AccountHint.effectiveAccount)
+    }
 }

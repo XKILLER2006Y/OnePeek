@@ -14,12 +14,19 @@ internal object AccountHint {
     const val KEY_LIBRARY_VERSION = "playBillingLibraryVersion"
     const val KEY_ACCOUNT_NAME = "accountName"
     const val MODULE_BILLING_LIBRARY_VERSION = "9.1.0"
+    const val MODE_PLAY_DEFAULT = "__play_default__"
 
     @Volatile
     private var observed: String? = null
 
     @Volatile
     private var selected: String? = null
+
+    @Volatile
+    private var playDefaultMode: Boolean = false
+
+    @Volatile
+    private var lastInjected: String? = null
 
     @Volatile
     private var missingAccountLogged = false
@@ -32,17 +39,40 @@ internal object AccountHint {
     val observedAccount: String?
         get() = observed
 
+    val isPlayDefaultMode: Boolean
+        get() = playDefaultMode
+
+    val lastInjectedAccount: String?
+        get() = lastInjected
+
     val effectiveAccount: String?
-        get() = selected ?: observed
+        get() = if (playDefaultMode) null else (selected ?: observed)
 
     fun load(context: Context) {
-        selected = sanitizeAccount(preferences(context).getString(PREF_SELECTED, null))
+        val raw = preferences(context).getString(PREF_SELECTED, null)
+        if (raw == MODE_PLAY_DEFAULT) {
+            playDefaultMode = true
+            selected = null
+        } else {
+            playDefaultMode = false
+            selected = sanitizeAccount(raw)
+        }
     }
 
     fun select(context: Context, account: String?) {
-        val cleaned = sanitizeAccount(account)
-        selected = cleaned
         val editor = preferences(context).edit()
+        if (account == MODE_PLAY_DEFAULT) {
+            playDefaultMode = true
+            selected = null
+            lastInjected = null
+            editor.putString(PREF_SELECTED, MODE_PLAY_DEFAULT)
+            editor.apply()
+            Log.i(TAG, "Account selection changed: Play Store default (no override)")
+            return
+        }
+        val cleaned = sanitizeAccount(account)
+        playDefaultMode = false
+        selected = cleaned
         if (cleaned == null) {
             editor.remove(PREF_SELECTED)
         } else {
@@ -100,8 +130,13 @@ internal object AccountHint {
 
     private fun inject(bundle: Bundle) {
         if (bundle.containsKey(KEY_ACCOUNT_NAME)) return
+        if (playDefaultMode) {
+            lastInjected = null
+            return
+        }
         val account = effectiveAccount
         if (account == null) {
+            lastInjected = null
             if (!missingAccountLogged) {
                 missingAccountLogged = true
                 Log.w(TAG, "No Google One account observed yet; Play Store will choose default account")
@@ -111,6 +146,7 @@ internal object AccountHint {
         injecting.set(true)
         try {
             bundle.putString(KEY_ACCOUNT_NAME, account)
+            lastInjected = account
         } finally {
             injecting.remove()
         }
@@ -122,11 +158,19 @@ internal object AccountHint {
     internal fun resetForTest() {
         observed = null
         selected = null
+        playDefaultMode = false
+        lastInjected = null
         missingAccountLogged = false
         injecting.remove()
     }
 
     internal fun setSelectedForTest(account: String?) {
-        selected = sanitizeAccount(account)
+        if (account == MODE_PLAY_DEFAULT) {
+            playDefaultMode = true
+            selected = null
+        } else {
+            playDefaultMode = false
+            selected = sanitizeAccount(account)
+        }
     }
 }
