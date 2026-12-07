@@ -1971,7 +1971,7 @@ internal class BillingSession(activity: Activity) {
         val updatedGroups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = nextInclude)
         val updatedGroup = updatedGroups.firstOrNull { it.family == group.family }
         if (updatedGroup == null) {
-            showTrialStackGroups(activity, id, productMap, rawCandidates, nextInclude, onRescanAccount)
+            showTrialStackGroups(activity, id, productMap, rawCandidates, nextInclude, onRescanAccount = onRescanAccount)
             return
         }
         val validIds = updatedGroup.selection.included.map { it.productId }.toSet()
