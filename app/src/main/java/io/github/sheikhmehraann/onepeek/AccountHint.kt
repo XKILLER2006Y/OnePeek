@@ -1,9 +1,13 @@
 package io.github.sheikhmehraann.onepeek
 
 import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import java.util.ArrayDeque
 
 internal object AccountHint {
     private const val TAG = "OnePeek"
@@ -13,8 +17,11 @@ internal object AccountHint {
 
     const val KEY_LIBRARY_VERSION = "playBillingLibraryVersion"
     const val KEY_ACCOUNT_NAME = "accountName"
+    const val KEY_EXTRA_ACCOUNT_NAME = "extra.accountName"
     const val MODULE_BILLING_LIBRARY_VERSION = "9.1.0"
     const val MODE_PLAY_DEFAULT = "__play_default__"
+    private const val MAX_VIEW_SCAN_NODES = 250
+    private val emailTokenRegex = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
 
     @Volatile
     private var observed: String? = null
@@ -112,13 +119,81 @@ internal object AccountHint {
 
     fun onBundlePutString(bundle: Bundle?, key: String?, value: String?) {
         if (key == null) return
-        if (key == KEY_ACCOUNT_NAME) {
+        if (key == KEY_ACCOUNT_NAME || key == KEY_EXTRA_ACCOUNT_NAME) {
             if (recordObserved(value)) {
                 observed?.let { Log.i(TAG, "Observed Google One billing account: ${mask(it)}") }
             }
         } else if (isModuleBillingVersionWrite(key, value) && bundle != null) {
             inject(bundle)
         }
+    }
+
+    fun detectFromActivity(activity: Activity): Boolean {
+        val desc = findAccountDiscDescription(activity) ?: return false
+        val known = googleAccounts(activity)
+        val matched = extractKnownAccount(desc, known) ?: return false
+        if (recordObserved(matched)) {
+            Log.i(TAG, "Detected Google One UI account: ${mask(matched)}")
+            return true
+        }
+        return false
+    }
+
+    internal fun extractKnownAccount(text: CharSequence?, knownAccounts: Collection<String>): String? {
+        if (text.isNullOrBlank()) return null
+        val knownByLower = LinkedHashMap<String, String>(knownAccounts.size)
+        for (account in knownAccounts) {
+            val cleaned = sanitizeAccount(account) ?: continue
+            knownByLower.putIfAbsent(cleaned.lowercase(), cleaned)
+        }
+        var fallback: String? = null
+        for (match in emailTokenRegex.findAll(text)) {
+            val cleaned = sanitizeAccount(match.value) ?: continue
+            if (knownByLower.isNotEmpty()) {
+                val canonical = knownByLower[cleaned.lowercase()]
+                if (canonical != null) return canonical
+            } else if (fallback == null) {
+                fallback = cleaned
+            }
+        }
+        return if (knownByLower.isEmpty()) fallback else null
+    }
+
+    private fun findAccountDiscDescription(activity: Activity): CharSequence? {
+        runCatching {
+            val discId = activity.resources.getIdentifier("selected_account_disc", "id", activity.packageName)
+            if (discId != 0) {
+                val disc = activity.findViewById<View>(discId)
+                val desc = disc?.contentDescription
+                if (!desc.isNullOrBlank()) return desc
+                if (disc is ViewGroup) {
+                    for (i in 0 until disc.childCount) {
+                        val childDesc = disc.getChildAt(i)?.contentDescription
+                        if (!childDesc.isNullOrBlank()) return childDesc
+                    }
+                }
+            }
+        }
+        val root = runCatching { activity.window?.decorView }.getOrNull() ?: return null
+        val queue = ArrayDeque<View>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_VIEW_SCAN_NODES) {
+            val view = queue.removeFirst()
+            visited += 1
+            val simpleName = view.javaClass.simpleName
+            if (simpleName == "SelectedAccountDisc" || simpleName == "AccountParticleDisc") {
+                val desc = view.contentDescription
+                if (!desc.isNullOrBlank()) return desc
+            }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    val child = view.getChildAt(i)
+                    if (child != null) queue.addLast(child)
+                }
+            }
+        }
+        return null
     }
 
     internal fun isModuleBillingVersionWrite(key: String?, value: String?): Boolean = key == KEY_LIBRARY_VERSION && value == MODULE_BILLING_LIBRARY_VERSION

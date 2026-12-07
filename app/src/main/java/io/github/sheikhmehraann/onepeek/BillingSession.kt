@@ -150,11 +150,19 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
+    private fun syncObservedAccount(activity: Activity) {
+        if (AccountHint.detectFromActivity(activity) && AccountHint.selectedAccount == null && !AccountHint.isPlayDefaultMode) {
+            cachedCountryCode = null
+            HookDiagnostics.clearBillingCountry()
+        }
+    }
+
     fun showMenu() {
         if (closed) return
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
 
         val quickSkus = SkuCatalog.quickSkus()
         val ultraSkus = SkuCatalog.ultraScanSkus()
@@ -990,6 +998,7 @@ internal class BillingSession(activity: Activity) {
     }
 
     private fun buildDiagnosticsReport(activity: Activity): String {
+        syncObservedAccount(activity)
         val hostVersion = runCatching {
             val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
             val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1422,6 +1431,7 @@ internal class BillingSession(activity: Activity) {
                 flow = "single",
                 itemsSummary = "${offer.product.productId}[$offerTag]",
                 mode = modeTag,
+                currencies = listOf(offer.currencyCode),
             )
             executeBillingFlow(
                 activity = activity,
@@ -1581,6 +1591,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
         // Phonesky Lskr.f (FirstPartyOnPbl): Google One passes accountName so multi-account
         // devices bill the active Google One account instead of falling back to the installer
         // or first device account. Users can still opt out via Play Default mode.
@@ -2372,6 +2383,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
         AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
@@ -2605,6 +2617,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
         AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
@@ -2812,6 +2825,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
         val state = planAStore.load(AccountHint.effectiveAccount)
         val stageText = state.lastStage.ifBlank { "-" }
         val linesText = state.products.joinToString(", ").ifBlank { "-" }
@@ -3368,6 +3382,8 @@ internal class BillingSession(activity: Activity) {
             HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix$msgSuffix")
             if (failedStack != null) {
                 showTrialStackFailureDialog(id, responseCode, detail, failedStack)
+            } else if (responseCode != BillingClient.BillingResponseCode.USER_CANCELED) {
+                showSingleCheckoutFailureDialog(id, sku, responseCode, detail)
             }
             return
         }
@@ -3396,6 +3412,49 @@ internal class BillingSession(activity: Activity) {
             recordCheckoutOutcome(sku, emptyList())
             showCheckoutStatusDialog(id, sku, emptyList(), expectedProducts, baselineTokens)
             scheduleCheckoutWatch(id, sku, 0, expectedProducts, baselineTokens)
+        }
+    }
+
+    private fun showSingleCheckoutFailureDialog(
+        id: Int,
+        sku: String,
+        responseCode: Int,
+        detail: String,
+    ) {
+        val codeLabel = when (responseCode) {
+            BillingClient.BillingResponseCode.ITEM_UNAVAILABLE -> "ITEM_UNAVAILABLE (4)"
+            BillingClient.BillingResponseCode.DEVELOPER_ERROR -> "DEVELOPER_ERROR (5)"
+            BillingClient.BillingResponseCode.BILLING_UNAVAILABLE -> "BILLING_UNAVAILABLE (3)"
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> "ITEM_ALREADY_OWNED (7)"
+            BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE -> "SERVICE_UNAVAILABLE (2)"
+            else -> "CODE $responseCode"
+        }
+        val injectedHint = AccountHint.lastInjectedAccount?.let(AccountHint::mask) ?: "none (Play Store active)"
+        val detailLine = buildString {
+            append(codeLabel)
+            if (detail.isNotBlank()) append(" ($detail)")
+            append(" | accountName=$injectedHint")
+        }
+        onUi(id) { activity ->
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
+                .setMessage(
+                    text(
+                        activity,
+                        R.string.checkout_single_failure_message,
+                        sku,
+                        accountSummary(activity),
+                        billingCountryLabel(),
+                        detailLine,
+                    ),
+                )
+                .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_close), null)
+                .show()
         }
     }
 

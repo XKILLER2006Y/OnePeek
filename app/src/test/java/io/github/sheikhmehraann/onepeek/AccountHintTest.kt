@@ -87,4 +87,30 @@ class AccountHintTest {
         AccountHint.setAutoInjectionSuppressed(false)
         assertEquals("googleone@gmail.com", AccountHint.resolveInjectionAccount())
     }
+
+    @Test
+    fun extractsKnownDeviceAccountFromOneGoogleDiscDescription() {
+        val known = listOf("First@gmail.com", "second.user@gmail.com")
+        assertEquals(
+            "second.user@gmail.com",
+            AccountHint.extractKnownAccount(
+                "Signed in as Mehran Second.User@gmail.com. Account and settings.",
+                known,
+            ),
+        )
+        assertNull(
+            AccountHint.extractKnownAccount(
+                "Signed in as Guest other@example.com",
+                known,
+            ),
+        )
+        assertEquals(
+            "fallback@gmail.com",
+            AccountHint.extractKnownAccount(
+                "Google Account: Name (fallback@gmail.com)",
+                emptyList(),
+            ),
+        )
+        assertNull(AccountHint.extractKnownAccount("Account and settings.", known))
+    }
 }

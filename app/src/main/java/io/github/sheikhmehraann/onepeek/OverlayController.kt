@@ -59,6 +59,17 @@ internal object OverlayController {
         activity.runOnUiThread {
             try {
                 installOrRefreshButton(activity)
+                AccountHint.detectFromActivity(activity)
+                if (AccountHint.observedAccount == null) {
+                    activity.window?.decorView?.postDelayed(
+                        {
+                            if (!activity.isFinishing && !activity.isDestroyed) {
+                                AccountHint.detectFromActivity(activity)
+                            }
+                        },
+                        1200L,
+                    )
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to install Offers button on ${activity.javaClass.name}", t)
             }
