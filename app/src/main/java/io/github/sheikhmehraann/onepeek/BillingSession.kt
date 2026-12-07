@@ -2832,6 +2832,7 @@ internal class BillingSession(activity: Activity) {
         val entries = arrayOf(
             text(activity, R.string.plan_a_stage_initial),
             text(activity, R.string.plan_a_stage_add_ultra),
+            text(activity, R.string.plan_a_stage_upgrade_prorated),
             text(activity, R.string.plan_a_stage_strip_base),
             text(activity, R.string.plan_a_verify),
             text(activity, R.string.plan_a_reset),
@@ -2845,11 +2846,13 @@ internal class BillingSession(activity: Activity) {
 
                     1 -> startPlanAStage(PlanAPolicy.STAGE_ADD_ULTRA)
 
-                    2 -> startPlanAStage(PlanAPolicy.STAGE_STRIP_BASE)
+                    2 -> startPlanAStage(PlanAPolicy.STAGE_UPGRADE_PRORATED)
 
-                    3 -> verifyPlanAActiveState()
+                    3 -> startPlanAStage(PlanAPolicy.STAGE_STRIP_BASE)
 
-                    4 -> {
+                    4 -> verifyPlanAActiveState()
+
+                    5 -> {
                         planAStore.reset()
                         toastShort(R.string.plan_a_reset_done)
                     }
@@ -2965,6 +2968,8 @@ internal class BillingSession(activity: Activity) {
         val itemSummary = spec.items.mapIndexed { index, item ->
             val desc = when {
                 item.keep -> "keep existing"
+                item.replaceFrom != null && item.replacementMode == PlanAPolicy.MODE_CHARGE_PRORATED_PRICE ->
+                    "replace ${item.replaceFrom} (charge prorated price)"
                 item.replaceFrom != null -> "replace ${item.replaceFrom} (without proration)"
                 else -> "new regular line"
             }

@@ -129,9 +129,11 @@ internal object AccountHint {
     }
 
     fun detectFromActivity(activity: Activity): Boolean {
-        val desc = findAccountDiscDescription(activity) ?: return false
         val known = googleAccounts(activity)
-        val matched = extractKnownAccount(desc, known) ?: return false
+        val discView = findAccountDiscView(activity)
+        val matched = discView?.let { view ->
+            extractFromDiscHierarchy(view, known)
+        } ?: return false
         if (recordObserved(matched)) {
             Log.i(TAG, "Detected Google One UI account: ${mask(matched)}")
             return true
@@ -159,19 +161,55 @@ internal object AccountHint {
         return if (knownByLower.isEmpty()) fallback else null
     }
 
-    private fun findAccountDiscDescription(activity: Activity): CharSequence? {
+    private fun extractFromDiscHierarchy(view: View, knownAccounts: Collection<String>): String? {
+        extractKnownAccount(view.contentDescription, knownAccounts)?.let { return it }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val child = view.getChildAt(i) ?: continue
+                extractKnownAccount(child.contentDescription, knownAccounts)?.let { return it }
+            }
+        }
+        if (knownAccounts.isEmpty()) return null
+        // Fallback for locales/builds where SelectedAccountDisc omits the email from contentDescription:
+        // inspect AccountParticleDisc's bound account model object (e.g. GoogleOwner{accountName=...}).
+        inspectModelFields(view, knownAccounts, depth = 0)?.let { return it }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val child = view.getChildAt(i) ?: continue
+                inspectModelFields(child, knownAccounts, depth = 0)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun inspectModelFields(target: Any, knownAccounts: Collection<String>, depth: Int): String? {
+        if (depth > 1) return null
+        return runCatching {
+            for (field in target.javaClass.declaredFields) {
+                if (field.type.isPrimitive) continue
+                field.isAccessible = true
+                val value = field.get(target) ?: continue
+                if (value is Context) continue
+                val simpleName = value.javaClass.simpleName
+                if (simpleName == "AccountParticleDisc" || simpleName == "SelectedAccountDisc") {
+                    inspectModelFields(value, knownAccounts, depth + 1)?.let { return@runCatching it }
+                    continue
+                }
+                if (value is View) continue
+                val raw = runCatching { value.toString() }.getOrNull() ?: continue
+                if ('@' in raw) {
+                    extractKnownAccount(raw, knownAccounts)?.let { return@runCatching it }
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun findAccountDiscView(activity: Activity): View? {
         runCatching {
             val discId = activity.resources.getIdentifier("selected_account_disc", "id", activity.packageName)
             if (discId != 0) {
-                val disc = activity.findViewById<View>(discId)
-                val desc = disc?.contentDescription
-                if (!desc.isNullOrBlank()) return desc
-                if (disc is ViewGroup) {
-                    for (i in 0 until disc.childCount) {
-                        val childDesc = disc.getChildAt(i)?.contentDescription
-                        if (!childDesc.isNullOrBlank()) return childDesc
-                    }
-                }
+                activity.findViewById<View>(discId)?.let { return it }
             }
         }
         val root = runCatching { activity.window?.decorView }.getOrNull() ?: return null
@@ -183,8 +221,7 @@ internal object AccountHint {
             visited += 1
             val simpleName = view.javaClass.simpleName
             if (simpleName == "SelectedAccountDisc" || simpleName == "AccountParticleDisc") {
-                val desc = view.contentDescription
-                if (!desc.isNullOrBlank()) return desc
+                return view
             }
             if (view is ViewGroup) {
                 for (i in 0 until view.childCount) {

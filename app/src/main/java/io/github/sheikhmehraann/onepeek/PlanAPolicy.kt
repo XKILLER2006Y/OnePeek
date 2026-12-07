@@ -46,6 +46,7 @@ internal class PlanAException(val reason: Reason) : IllegalArgumentException(rea
 internal object PlanAPolicy {
     const val STAGE_INITIAL = "initial"
     const val STAGE_ADD_ULTRA = "add-ultra"
+    const val STAGE_UPGRADE_PRORATED = "upgrade-prorated"
     const val STAGE_STRIP_BASE = "strip-base"
 
     const val BASE_SKU = "g1.30gb"
@@ -53,12 +54,13 @@ internal object PlanAPolicy {
     const val ULTRA_SKU = "g1.ai.pro"
 
     // Matches BillingFlowParams.ProductDetailsParams.SubscriptionProductReplacementParams.ReplacementMode values.
+    const val MODE_CHARGE_PRORATED_PRICE = 2
     const val MODE_WITHOUT_PRORATION = 3
     const val MODE_KEEP_EXISTING = 6
 
     fun productsForStage(stage: String): List<String> = when (stage) {
         STAGE_INITIAL -> listOf(BASE_SKU, ADDON_SKU)
-        STAGE_ADD_ULTRA -> listOf(BASE_SKU, ULTRA_SKU)
+        STAGE_ADD_ULTRA, STAGE_UPGRADE_PRORATED -> listOf(BASE_SKU, ULTRA_SKU)
         STAGE_STRIP_BASE -> listOf(ULTRA_SKU)
         else -> listOf(BASE_SKU, ADDON_SKU, ULTRA_SKU)
     }
@@ -67,14 +69,15 @@ internal object PlanAPolicy {
         when (stage) {
             STAGE_INITIAL -> Unit
 
-            STAGE_ADD_ULTRA -> {
+            STAGE_ADD_ULTRA, STAGE_UPGRADE_PRORATED -> {
                 if (state.lastStage != STAGE_INITIAL || state.products != setOf(BASE_SKU, ADDON_SKU) || state.latestToken.isBlank()) {
                     throw PlanAException(PlanAException.Reason.INVALID_STATE)
                 }
             }
 
             STAGE_STRIP_BASE -> {
-                if (state.lastStage != STAGE_ADD_ULTRA || state.products != setOf(BASE_SKU, ULTRA_SKU) || state.latestToken.isBlank()) {
+                val fromUltra = state.lastStage == STAGE_ADD_ULTRA || state.lastStage == STAGE_UPGRADE_PRORATED
+                if (!fromUltra || state.products != setOf(BASE_SKU, ULTRA_SKU) || state.latestToken.isBlank()) {
                     throw PlanAException(PlanAException.Reason.INVALID_STATE)
                 }
             }
@@ -83,13 +86,24 @@ internal object PlanAPolicy {
         }
     }
 
-    fun selectRegularOffer(offers: List<PlanAOfferSnapshot>, productId: String): PlanAOfferSnapshot = offers.firstOrNull { offer ->
-        offer.productId == productId &&
-            offer.offerToken.isNotBlank() &&
-            offer.phases.size == 1 &&
-            offer.phases[0].amountMicros > 0L &&
-            offer.phases[0].billingPeriod == "P1M"
-    } ?: throw PlanAException(PlanAException.Reason.MISSING_OFFER)
+    fun selectRegularOffer(offers: List<PlanAOfferSnapshot>, productId: String): PlanAOfferSnapshot {
+        val exact = offers.firstOrNull { offer ->
+            offer.productId == productId &&
+                offer.offerToken.isNotBlank() &&
+                offer.phases.size == 1 &&
+                offer.phases[0].amountMicros > 0L &&
+                offer.phases[0].billingPeriod == "P1M"
+        }
+        if (exact != null) return exact
+        // Fallback for regions/accounts that only expose promo-wrapped P1M offers (RX-003 PITFALLS §3.8).
+        return offers.firstOrNull { offer ->
+            offer.productId == productId &&
+                offer.offerToken.isNotBlank() &&
+                offer.phases.size > 1 &&
+                offer.phases.last().amountMicros > 0L &&
+                offer.phases.last().billingPeriod == "P1M"
+        } ?: throw PlanAException(PlanAException.Reason.MISSING_OFFER)
+    }
 
     fun buildCheckoutSpec(
         stage: String,
@@ -112,8 +126,13 @@ internal object PlanAPolicy {
                 ),
             )
 
-            STAGE_ADD_ULTRA -> {
+            STAGE_ADD_ULTRA, STAGE_UPGRADE_PRORATED -> {
                 val baseToken = state.offerTokens[BASE_SKU].orEmpty()
+                val replaceMode = if (stage == STAGE_UPGRADE_PRORATED) {
+                    MODE_CHARGE_PRORATED_PRICE
+                } else {
+                    MODE_WITHOUT_PRORATION
+                }
                 listOf(
                     PlanAItem(
                         productId = BASE_SKU,
@@ -126,7 +145,7 @@ internal object PlanAPolicy {
                         offerToken = selectRegularOffer(offers, ULTRA_SKU).offerToken,
                         keep = false,
                         replaceFrom = ADDON_SKU,
-                        replacementMode = MODE_WITHOUT_PRORATION,
+                        replacementMode = replaceMode,
                     ),
                 )
             }
@@ -193,7 +212,7 @@ internal object PlanAPolicy {
         }
         val expected = when (stage) {
             STAGE_INITIAL -> setOf(BASE_SKU, ADDON_SKU)
-            STAGE_ADD_ULTRA -> setOf(BASE_SKU, ULTRA_SKU)
+            STAGE_ADD_ULTRA, STAGE_UPGRADE_PRORATED -> setOf(BASE_SKU, ULTRA_SKU)
             else -> return null
         }
         return purchases

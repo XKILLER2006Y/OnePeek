@@ -93,6 +93,7 @@
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -&gt; g1.ai.pro).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>
     <string name="plan_a_stage_add_ultra">2. Add Ultra: Replace Add-on (No Proration)</string>
+    <string name="plan_a_stage_upgrade_prorated">2b. Plan B: Replace Add-on (Prorated Price)</string>
     <string name="plan_a_stage_strip_base">3. Strip Base: Keep AI Ultra Only</string>
     <string name="plan_a_verify">Verify / Adopt Active Subscription</string>
     <string name="plan_a_reset">Reset Plan A State</string>

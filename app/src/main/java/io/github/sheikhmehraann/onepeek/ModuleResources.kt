@@ -206,6 +206,7 @@ internal object ModuleResources {
         R.string.plan_a_state_summary to "Account: %1\$s\nStage: %2\$s\nActive lines: %3\$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -> g1.ai.pro).",
         R.string.plan_a_stage_initial to "1. Initial: 30 GB + Workspace Add-on",
         R.string.plan_a_stage_add_ultra to "2. Add Ultra: Replace Add-on (No Proration)",
+        R.string.plan_a_stage_upgrade_prorated to "2b. Plan B: Replace Add-on (Prorated Price)",
         R.string.plan_a_stage_strip_base to "3. Strip Base: Keep AI Ultra Only",
         R.string.plan_a_verify to "Verify / Adopt Active Subscription",
         R.string.plan_a_reset to "Reset Plan A State",

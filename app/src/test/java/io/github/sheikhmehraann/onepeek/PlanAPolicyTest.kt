@@ -115,4 +115,33 @@ class PlanAPolicyTest {
         assertTrue(PlanAPolicy.hasActiveSubscription(listOf(promotedStrip)))
         assertFalse(PlanAPolicy.hasActiveSubscription(emptyList()))
     }
+
+    @Test
+    fun supportsPlanBProratedUpgradeAndPromoWrappedMonthlyFallback() {
+        val promoOnlyOffers = listOf(
+            PlanAOfferSnapshot(PlanAPolicy.BASE_SKU, "tok_base_promo", listOf(phase("P1M", 0L), phase("P1M", 890_000L))),
+            PlanAOfferSnapshot(PlanAPolicy.ADDON_SKU, "tok_addon_m", listOf(phase("P1M", 2_000_000L))),
+        )
+        val stage1 = PlanAPolicy.buildCheckoutSpec(PlanAPolicy.STAGE_INITIAL, promoOnlyOffers, PlanAState())
+        assertEquals("tok_base_promo", stage1.items[0].offerToken)
+
+        val stateAfter1 = PlanAState(
+            latestToken = "tok_order_1",
+            products = setOf(PlanAPolicy.BASE_SKU, PlanAPolicy.ADDON_SKU),
+            lastStage = PlanAPolicy.STAGE_INITIAL,
+        )
+        val ultraOffers = listOf(PlanAOfferSnapshot(PlanAPolicy.ULTRA_SKU, "tok_ultra_m", listOf(phase("P1M"))))
+        val planB = PlanAPolicy.buildCheckoutSpec(PlanAPolicy.STAGE_UPGRADE_PRORATED, ultraOffers, stateAfter1)
+        assertEquals(PlanAPolicy.MODE_CHARGE_PRORATED_PRICE, planB.items[1].replacementMode)
+        assertEquals(PlanAPolicy.ADDON_SKU, planB.items[1].replaceFrom)
+
+        val stateAfterPlanB = PlanAState(
+            latestToken = "tok_order_2b",
+            products = setOf(PlanAPolicy.BASE_SKU, PlanAPolicy.ULTRA_SKU),
+            lastStage = PlanAPolicy.STAGE_UPGRADE_PRORATED,
+        )
+        val stage3 = PlanAPolicy.buildCheckoutSpec(PlanAPolicy.STAGE_STRIP_BASE, emptyList(), stateAfterPlanB)
+        assertEquals(PlanAPolicy.ULTRA_SKU, stage3.items.single().productId)
+        assertTrue(stage3.items.single().keep)
+    }
 }
