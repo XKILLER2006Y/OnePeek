@@ -65,4 +65,26 @@ class AccountHintTest {
         assertFalse(AccountHint.isPlayDefaultMode)
         assertEquals("observed@gmail.com", AccountHint.effectiveAccount)
     }
+
+    @Test
+    fun suppressesObservedAccountInjectionDuringTrialStackUnlessManuallyPinned() {
+        assertTrue(AccountHint.recordObserved("googleone@gmail.com"))
+        assertEquals("googleone@gmail.com", AccountHint.resolveInjectionAccount())
+
+        AccountHint.setAutoInjectionSuppressed(true)
+        assertTrue(AccountHint.isAutoInjectionSuppressed)
+        assertNull(AccountHint.resolveInjectionAccount())
+
+        AccountHint.setSelectedForTest("pinned@gmail.com")
+        assertEquals("pinned@gmail.com", AccountHint.resolveInjectionAccount())
+
+        AccountHint.setSelectedForTest(AccountHint.MODE_PLAY_DEFAULT)
+        assertNull(AccountHint.resolveInjectionAccount())
+
+        AccountHint.setSelectedForTest(null)
+        assertNull(AccountHint.resolveInjectionAccount())
+
+        AccountHint.setAutoInjectionSuppressed(false)
+        assertEquals("googleone@gmail.com", AccountHint.resolveInjectionAccount())
+    }
 }

@@ -26,6 +26,9 @@ internal object AccountHint {
     private var playDefaultMode: Boolean = false
 
     @Volatile
+    private var autoInjectionSuppressed: Boolean = false
+
+    @Volatile
     private var lastInjected: String? = null
 
     @Volatile
@@ -42,11 +45,25 @@ internal object AccountHint {
     val isPlayDefaultMode: Boolean
         get() = playDefaultMode
 
+    val isAutoInjectionSuppressed: Boolean
+        get() = autoInjectionSuppressed
+
     val lastInjectedAccount: String?
         get() = lastInjected
 
     val effectiveAccount: String?
         get() = if (playDefaultMode) null else (selected ?: observed)
+
+    fun setAutoInjectionSuppressed(suppressed: Boolean) {
+        autoInjectionSuppressed = suppressed
+    }
+
+    internal fun resolveInjectionAccount(): String? = when {
+        playDefaultMode -> null
+        selected != null -> selected
+        autoInjectionSuppressed -> null
+        else -> observed
+    }
 
     fun load(context: Context) {
         val raw = preferences(context).getString(PREF_SELECTED, null)
@@ -134,10 +151,10 @@ internal object AccountHint {
             lastInjected = null
             return
         }
-        val account = effectiveAccount
+        val account = resolveInjectionAccount()
         if (account == null) {
             lastInjected = null
-            if (!missingAccountLogged) {
+            if (!missingAccountLogged && !autoInjectionSuppressed) {
                 missingAccountLogged = true
                 Log.w(TAG, "No Google One account observed yet; Play Store will choose default account")
             }
@@ -159,6 +176,7 @@ internal object AccountHint {
         observed = null
         selected = null
         playDefaultMode = false
+        autoInjectionSuppressed = false
         lastInjected = null
         missingAccountLogged = false
         injecting.remove()

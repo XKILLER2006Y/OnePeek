@@ -235,6 +235,7 @@ internal class BillingSession(activity: Activity) {
         if (closed) return
         val activity = activityRef.get() ?: return
         AccountHint.load(activity.applicationContext)
+        AccountHint.setAutoInjectionSuppressed(false)
 
         val batches = SkuCatalog.chunkSkus(skus)
         if (batches.isEmpty()) {
@@ -574,6 +575,7 @@ internal class BillingSession(activity: Activity) {
         if (closed) return
         val activity = activityRef.get() ?: return
         AccountHint.load(activity.applicationContext)
+        AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_subs)
 
@@ -688,6 +690,8 @@ internal class BillingSession(activity: Activity) {
     private fun connectBilling(
         activity: Activity,
         id: Int,
+        autoReconnect: Boolean = true,
+        fetchCountry: Boolean = true,
         onReady: (BillingClient) -> Unit,
         onConnectFailed: (Int, String) -> Unit,
     ) {
@@ -706,7 +710,7 @@ internal class BillingSession(activity: Activity) {
             val pendingParams = PendingPurchasesParams.newBuilder()
                 .enableOneTimeProducts()
                 .build()
-            val billing = BillingClient.newBuilder(activity.applicationContext)
+            val billingBuilder = BillingClient.newBuilder(activity.applicationContext)
                 .setListener(
                     PurchasesUpdatedListener { result, purchases ->
                         handleCheckoutCallback(
@@ -718,8 +722,10 @@ internal class BillingSession(activity: Activity) {
                     },
                 )
                 .enablePendingPurchases(pendingParams)
-                .enableAutoServiceReconnection()
-                .build()
+            if (autoReconnect) {
+                billingBuilder.enableAutoServiceReconnection()
+            }
+            val billing = billingBuilder.build()
             client = billing
             billing.startConnection(
                 object : BillingClientStateListener {
@@ -729,7 +735,7 @@ internal class BillingSession(activity: Activity) {
                             uiHandler.removeCallbacks(watchdog)
                             if (!isCurrent(id)) return@post
                             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                                fetchBillingCountry(billing)
+                                if (fetchCountry) fetchBillingCountry(billing)
                                 onReady(billing)
                             } else {
                                 onConnectFailed(result.responseCode, result.debugMessage)
@@ -919,6 +925,9 @@ internal class BillingSession(activity: Activity) {
             ?: return text(activity, R.string.account_auto_pending_short)
         return text(activity, R.string.account_auto_short, observed)
     }
+
+    private fun trialStackAccountSummary(activity: Activity): String = AccountHint.resolveInjectionAccount()
+        ?: text(activity, R.string.account_play_default_short)
 
     private fun showAccountPicker(
         activity: Activity,
@@ -1550,19 +1559,30 @@ internal class BillingSession(activity: Activity) {
         TrialTierFamily.OTHER -> text(activity, R.string.tier_other)
     }
 
-    private fun startTrialStackFlow() {
+    private fun startTrialStackFlow(includeRiskyLong: Boolean = false, allTiers: Boolean = false) {
         if (closed) return
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        // Match hoangsvit/google-ai wire parity: do not auto-inject Google One's observed
+        // accountName into Play Billing bundles unless the user explicitly pinned an account.
+        AccountHint.setAutoInjectionSuppressed(true)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
+        val querySkus = when {
+            allTiers && includeRiskyLong -> TrialStackPolicy.allTierCandidateSkus
+            allTiers -> TrialStackPolicy.safeAllTierCandidateSkus
+            includeRiskyLong -> TrialStackPolicy.candidateSkus
+            else -> TrialStackPolicy.safeProCandidateSkus
+        }
 
         connectBilling(
             activity = activity,
             id = currentId,
+            autoReconnect = false,
+            fetchCountry = false,
             onReady = { billing ->
-                querySingleBatchProducts(billing, currentId, TrialStackPolicy.allTierCandidateSkus) { products ->
+                querySingleBatchProducts(billing, currentId, querySkus) { products ->
                     val productMap = products.associateBy { it.productId }
                     val entries = products.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
@@ -1576,9 +1596,9 @@ internal class BillingSession(activity: Activity) {
                             id = currentId,
                             productMap = productMap,
                             rawCandidates = rawCandidates,
-                            includeRiskyLong = false,
+                            includeRiskyLong = includeRiskyLong,
                         ) {
-                            startTrialStackFlow()
+                            startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = allTiers)
                         }
                     }
                 }
@@ -1597,12 +1617,13 @@ internal class BillingSession(activity: Activity) {
         includeRiskyLong: Boolean,
         onRescanAccount: () -> Unit,
     ) {
+        AccountHint.setAutoInjectionSuppressed(true)
         val groups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = includeRiskyLong)
         if (groups.isEmpty()) {
             val hasRiskyOnly = !includeRiskyLong && TrialStackPolicy.hasExcludedRiskyLong(rawCandidates)
             val emptyDialog = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.menu_stack_trials))
-                .setMessage(text(activity, R.string.stack_dialog_empty, accountSummary(activity), billingCountryLabel()))
+                .setMessage(text(activity, R.string.stack_dialog_empty, trialStackAccountSummary(activity), billingCountryLabel()))
                 .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
@@ -1616,8 +1637,8 @@ internal class BillingSession(activity: Activity) {
                     }
                 }
             } else {
-                emptyDialog.setNeutralButton(text(activity, R.string.action_payments_guide)) { _, _ ->
-                    if (isCurrent(id)) showPaymentsGuide(activity)
+                emptyDialog.setNeutralButton(text(activity, R.string.preset_scan_all_tiers)) { _, _ ->
+                    if (isCurrent(id)) startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = true)
                 }
             }
             emptyDialog.show()
@@ -1756,6 +1777,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.preset_second_half),
             text(activity, R.string.preset_select_all),
             riskyToggleLabel,
+            text(activity, R.string.preset_scan_all_tiers),
             text(activity, R.string.preset_play_default_account),
             text(activity, R.string.preset_switch_account),
         )
@@ -1772,8 +1794,9 @@ internal class BillingSession(activity: Activity) {
                     5 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
                     6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, allItems.map { it.productId }.toSet(), onRescanAccount)
                     7 -> toggleTrialStackRiskyLong(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
-                    8 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
-                    9 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    8 -> startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = true)
+                    9 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
+                    10 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
@@ -1806,6 +1829,10 @@ internal class BillingSession(activity: Activity) {
         onRescanAccount: () -> Unit,
     ) {
         val nextInclude = !includeRiskyLong
+        if (nextInclude && !TrialStackPolicy.hasExcludedRiskyLong(rawCandidates)) {
+            startTrialStackFlow(includeRiskyLong = true, allTiers = false)
+            return
+        }
         val updatedGroups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = nextInclude)
         val updatedGroup = updatedGroups.firstOrNull { it.family == group.family }
         if (updatedGroup == null) {
@@ -1895,14 +1922,14 @@ internal class BillingSession(activity: Activity) {
             val observed = AccountHint.observedAccount
             if (selected != null && observed != null && selected != observed) {
                 append(text(activity, R.string.stack_account_mismatch_note, selected, observed))
-            } else if (AccountHint.effectiveAccount == null && !AccountHint.isPlayDefaultMode) {
+            } else if (AccountHint.resolveInjectionAccount() == null) {
                 append(text(activity, R.string.stack_account_unpinned_note))
             }
         }
         val message = text(
             activity,
             R.string.stack_dialog_summary,
-            accountSummary(activity),
+            trialStackAccountSummary(activity),
             tierFamilyLabel(activity, group.family),
             picked.size,
             selection.targetRecurringPeriod,
@@ -1946,50 +1973,61 @@ internal class BillingSession(activity: Activity) {
         onRescanAccount: () -> Unit,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        AccountHint.setAutoInjectionSuppressed(true)
         toastShort(R.string.status_refreshing_offer)
-        withReadyBilling(activity, id) { billing ->
-            querySingleBatchProducts(billing, id, picked.map { it.productId }) { freshProducts ->
-                if (!isCurrent(id)) return@querySingleBatchProducts
-                val freshMap = freshProducts.associateBy { it.productId }
-                val freshEntries = freshProducts.flatMap { product ->
-                    product.subscriptionOfferDetails.orEmpty().map { offer ->
-                        buildOfferEntry(product, offer)
+        // Fresh BillingClient without auto-reconnect or concurrent queries, matching hoangsvit/google-ai --launch.
+        connectBilling(
+            activity = activity,
+            id = id,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, id, picked.map { it.productId }) { freshProducts ->
+                    if (!isCurrent(id)) return@querySingleBatchProducts
+                    val freshMap = freshProducts.associateBy { it.productId }
+                    val freshEntries = freshProducts.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
+                        }
+                    }
+                    val match = TrialStackPolicy.matchFreshCandidates(
+                        picked = picked,
+                        freshCandidates = toTrialStackCandidates(freshEntries),
+                        includeRiskyLong = includeRiskyLong,
+                    )
+                    onUi(id) { currentActivity ->
+                        if (match.missingProductIds.isNotEmpty()) {
+                            showTrialStackRefreshPartialDialog(
+                                activity = currentActivity,
+                                billing = billing,
+                                id = id,
+                                productMap = productMap + freshMap,
+                                rawCandidates = rawCandidates,
+                                includeRiskyLong = includeRiskyLong,
+                                group = group,
+                                match = match,
+                                onRescanAccount = onRescanAccount,
+                            )
+                        } else {
+                            launchTrialStackCheckout(
+                                activity = currentActivity,
+                                billing = billing,
+                                id = id,
+                                productMap = freshMap,
+                                rawCandidates = rawCandidates,
+                                includeRiskyLong = includeRiskyLong,
+                                group = group,
+                                items = match.matched,
+                                onRescanAccount = onRescanAccount,
+                            )
+                        }
                     }
                 }
-                val match = TrialStackPolicy.matchFreshCandidates(
-                    picked = picked,
-                    freshCandidates = toTrialStackCandidates(freshEntries),
-                    includeRiskyLong = includeRiskyLong,
-                )
-                onUi(id) { currentActivity ->
-                    if (match.missingProductIds.isNotEmpty()) {
-                        showTrialStackRefreshPartialDialog(
-                            activity = currentActivity,
-                            billing = billing,
-                            id = id,
-                            productMap = productMap + freshMap,
-                            rawCandidates = rawCandidates,
-                            includeRiskyLong = includeRiskyLong,
-                            group = group,
-                            match = match,
-                            onRescanAccount = onRescanAccount,
-                        )
-                    } else {
-                        launchTrialStackCheckout(
-                            activity = currentActivity,
-                            billing = billing,
-                            id = id,
-                            productMap = freshMap,
-                            rawCandidates = rawCandidates,
-                            includeRiskyLong = includeRiskyLong,
-                            group = group,
-                            items = match.matched,
-                            onRescanAccount = onRescanAccount,
-                        )
-                    }
-                }
-            }
-        }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(id, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
     }
 
     private fun showTrialStackRefreshPartialDialog(
@@ -2143,7 +2181,7 @@ internal class BillingSession(activity: Activity) {
                     text(
                         activity,
                         R.string.stack_failure_message,
-                        accountSummary(activity),
+                        trialStackAccountSummary(activity),
                         billingCountryLabel(),
                         failedStack.picked.size,
                         skuLines,
@@ -2151,7 +2189,28 @@ internal class BillingSession(activity: Activity) {
                     ),
                 )
                 .setNegativeButton(text(activity, R.string.action_close), null)
-            if (failedStack.picked.size > 1) {
+            if (!AccountHint.isPlayDefaultMode && AccountHint.lastInjectedAccount != null) {
+                builder
+                    .setPositiveButton(text(activity, R.string.action_retry_play_default)) { _, _ ->
+                        if (isCurrent(id)) {
+                            switchToPlayDefaultAndRescan(activity, failedStack.onRescanAccount)
+                        }
+                    }
+                    .setNeutralButton(text(activity, R.string.action_bisect_presets)) { _, _ ->
+                        if (isCurrent(id)) {
+                            showTrialStackPresets(
+                                activity = activity,
+                                id = id,
+                                productMap = failedStack.productMap,
+                                rawCandidates = failedStack.rawCandidates,
+                                includeRiskyLong = failedStack.includeRiskyLong,
+                                group = failedStack.group,
+                                currentPicked = failedStack.picked,
+                                onRescanAccount = failedStack.onRescanAccount,
+                            )
+                        }
+                    }
+            } else if (failedStack.picked.size > 1) {
                 val singleLongest = failedStack.picked.last()
                 builder
                     .setPositiveButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
@@ -2198,12 +2257,6 @@ internal class BillingSession(activity: Activity) {
                                 picked = listOf(nextCandidate),
                                 onRescanAccount = failedStack.onRescanAccount,
                             )
-                        }
-                    }
-                } else if (!AccountHint.isPlayDefaultMode && AccountHint.lastInjectedAccount != null) {
-                    builder.setPositiveButton(text(activity, R.string.action_retry_play_default)) { _, _ ->
-                        if (isCurrent(id)) {
-                            switchToPlayDefaultAndRescan(activity, failedStack.onRescanAccount)
                         }
                     }
                 } else {
@@ -2271,6 +2324,7 @@ internal class BillingSession(activity: Activity) {
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         AccountHint.load(activity.applicationContext)
+        AccountHint.setAutoInjectionSuppressed(false)
         val state = planAStore.load(AccountHint.effectiveAccount)
         try {
             PlanAPolicy.validateStage(stage, state)
@@ -2457,6 +2511,7 @@ internal class BillingSession(activity: Activity) {
         if (closed) return
         val activity = activityRef.get() ?: return
         AccountHint.load(activity.applicationContext)
+        AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         val state = planAStore.load(AccountHint.effectiveAccount)
         val targetStage = when (state.lastStage) {
@@ -2968,6 +3023,7 @@ internal class BillingSession(activity: Activity) {
 
     fun close() {
         closed = true
+        AccountHint.setAutoInjectionSuppressed(false)
         awaitingCheckoutCallback = false
         pendingPlanASpec = null
         pendingTrialStack = null

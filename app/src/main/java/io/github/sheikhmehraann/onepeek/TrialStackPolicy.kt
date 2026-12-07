@@ -122,6 +122,12 @@ internal object TrialStackPolicy {
     )
 
     /**
+     * Exact 17-SKU safe Google AI Pro trial query set matching hoangsvit/google-ai PR #147:
+     * excludes 15m and 18m up front so they are never queried or bundled in a single-batch scan.
+     */
+    val safeProCandidateSkus: List<String> = candidateSkus.filterNot { it in excludedRiskProductIds }
+
+    /**
      * Two-batch (36-SKU) free-trial scan list covering AI Pro plus AI Plus (Helium)
      * and core storage trial pools so non-AI-Pro tiers can also be stacked within their own tier.
      */
@@ -147,6 +153,8 @@ internal object TrialStackPolicy {
             "g1.100gb.1month_eft",
         ),
     ).distinct()
+
+    val safeAllTierCandidateSkus: List<String> = allTierCandidateSkus.filterNot { it in excludedRiskProductIds }
 
     fun periodToMonths(period: String?): Double {
         if (period.isNullOrBlank()) return 0.0

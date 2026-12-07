@@ -37,6 +37,7 @@
     <string name="preset_select_all">Select All Compatible</string>
     <string name="preset_include_p15m">Include 15m/18m Offers (Risky Opt-In)</string>
     <string name="preset_exclude_p15m">Exclude 15m/18m Offers (Safe Default)</string>
+    <string name="preset_scan_all_tiers">Scan All Tiers (AI Plus / Storage)</string>
     <string name="preset_play_default_account">Use Play Store Active Account (No Override)</string>
     <string name="preset_switch_account">Switch Account &amp; Rescan</string>
     <string name="action_presets">Presets</string>
@@ -50,7 +51,7 @@
     <string name="stack_conflict_title">Existing Google One subscription on this account</string>
     <string name="stack_conflict_message">Account %1$s already has active Google One subscription(s):\n%2$s\n\nLaunching a multi-trial stack on an account with an existing subscription causes Google Play to reject the cart (\'The selected items cannot be purchased together\').\n\nTap Account to switch to a clean account, or manage existing plans first.</string>
     <string name="stack_account_mismatch_note">\n\nNotice: Pinned account (%1$s) differs from Google One observed account (%2$s).</string>
-    <string name="stack_account_unpinned_note">\n\nTip: Account is Auto (Play default). If Play says \"item is not available for purchase\", pin your exact Google account via Back -&gt; Presets -&gt; Switch Account and confirm Play Store uses the same account.</string>
+    <string name="stack_account_unpinned_note">\n\nMode: Play Store native account (no accountName override, matching hoangsvit/google-ai). Ensure Google Play Store itself is signed into the target account.</string>
     <string name="stack_refresh_partial_title">Some Selected Trials Are Unavailable</string>
     <string name="stack_refresh_partial_message">Fresh Play Billing check dropped unavailable or paid-only SKU(s):\n%1$s\n\nLaunching a multi-item cart with an unavailable SKU causes Play to reject the entire cart (\"The item you requested is not available for purchase\"). Continue with the %2$d remaining $0 trial(s)?</string>
     <string name="stack_refresh_all_unavailable">Fresh Play Billing check returned no eligible $0 free-trial offers for:\n%1$s\n\nPlay rejected or withdrew these offers on the active account or country. Try another clean account or open the No-Trial Guide.</string>

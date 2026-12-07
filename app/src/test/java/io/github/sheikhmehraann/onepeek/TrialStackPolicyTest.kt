@@ -200,5 +200,10 @@ class TrialStackPolicyTest {
 
         val next = TrialStackPolicy.nextShorterCandidate(sel.included, "g1.2tb.ai.12months_eft")
         assertEquals("g1.2tb.ai.subs_variant", next?.productId)
+
+        assertEquals(17, TrialStackPolicy.safeProCandidateSkus.size)
+        assertTrue(TrialStackPolicy.safeProCandidateSkus.size <= SkuCatalog.BATCH_SIZE)
+        assertFalse(TrialStackPolicy.P15M_PRODUCT_ID in TrialStackPolicy.safeProCandidateSkus)
+        assertFalse(TrialStackPolicy.P18M_PRODUCT_ID in TrialStackPolicy.safeProCandidateSkus)
     }
 }
