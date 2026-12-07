@@ -720,6 +720,7 @@ internal class BillingSession(activity: Activity) {
                             responseCode = result.responseCode,
                             subResponseCode = result.onPurchasesUpdatedSubResponseCode,
                             callbackPurchases = purchases.orEmpty(),
+                            debugMessage = result.debugMessage,
                         )
                     },
                 )
@@ -2958,6 +2959,7 @@ internal class BillingSession(activity: Activity) {
         responseCode: Int,
         subResponseCode: Int = BillingClient.OnPurchasesUpdatedSubResponseCode.NO_APPLICABLE_SUB_RESPONSE_CODE,
         callbackPurchases: List<Purchase> = emptyList(),
+        debugMessage: String = "",
     ) {
         if (!isCurrent(id) || !awaitingCheckoutCallback) return
         awaitingCheckoutCallback = false
@@ -2969,11 +2971,14 @@ internal class BillingSession(activity: Activity) {
                 BillingClient.OnPurchasesUpdatedSubResponseCode.PAYMENT_DECLINED_DUE_TO_INSUFFICIENT_FUNDS -> ", sub=insufficient_funds"
                 else -> ""
             }
+            val detail = listOf(subSuffix.removePrefix(", "), debugMessage.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString("; ")
             val failedStack = pendingTrialStack
             pendingTrialStack = null
             HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix")
             if (failedStack != null) {
-                showTrialStackFailureDialog(id, responseCode, subSuffix.removePrefix(", "), failedStack)
+                showTrialStackFailureDialog(id, responseCode, detail, failedStack)
             }
             return
         }
@@ -3144,8 +3149,12 @@ internal class BillingSession(activity: Activity) {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (closed || !awaitingCheckoutCallback) return
                 if (intent == null || !intent.hasExtra(EXTRA_RESPONSE_CODE)) return
+                intent.getStringArrayListExtra(EXTRA_PURCHASE_DATA_LIST)?.forEach { raw ->
+                    SubscriptionPolicy.recordHarvestedJson(raw)
+                }
                 val code = intent.getIntExtra(EXTRA_RESPONSE_CODE, BillingClient.BillingResponseCode.ERROR)
-                handleCheckoutCallback(requestId, code)
+                val msg = intent.getStringExtra(EXTRA_DEBUG_MESSAGE).orEmpty()
+                handleCheckoutCallback(requestId, code, debugMessage = msg)
             }
         }
         val filter = IntentFilter(ACTION_LOCAL_PURCHASES_UPDATED)
@@ -3196,6 +3205,8 @@ internal class BillingSession(activity: Activity) {
         const val TAG = "OnePeek"
         const val ACTION_LOCAL_PURCHASES_UPDATED = "com.android.vending.billing.LOCAL_BROADCAST_PURCHASES_UPDATED"
         const val EXTRA_RESPONSE_CODE = "RESPONSE_CODE"
+        const val EXTRA_DEBUG_MESSAGE = "DEBUG_MESSAGE"
+        const val EXTRA_PURCHASE_DATA_LIST = "INAPP_PURCHASE_DATA_LIST"
         const val ACCOUNT_STATE_AUTHORITY = "com.google.android.gms.auth.accountstate"
         const val PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions"
         const val PAYMENTS_ACTIVITY_URL = "https://pay.google.com"

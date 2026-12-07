@@ -1,7 +1,9 @@
 package io.github.sheikhmehraann.onepeek
 
 import android.app.Activity
+import android.app.Application
 import android.os.BaseBundle
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
@@ -23,6 +25,11 @@ class MainHook : XposedModule() {
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (param.packageName != OverlayController.GOOGLE_ONE_PACKAGE) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            Application.getProcessName() != OverlayController.GOOGLE_ONE_PACKAGE
+        ) {
+            return
+        }
         ModuleResources.init(moduleApplicationInfo)
         if (!installed.compareAndSet(false, true)) return
 
