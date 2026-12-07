@@ -221,4 +221,47 @@ class TrialStackPolicyTest {
             seq.map { it.offerId },
         )
     }
+
+    @Test
+    fun preservesFirstUnrestrictedOfferAndBuildsUltraOneShotBundle() {
+        val multiOfferSameSku = listOf(
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft", offerToken = "tok_first_6m"),
+            candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft", offerToken = "tok_later_12m"),
+            candidate("g1.2tb.ai.2months_eft", "P2M", offerId = "eft-2m", offerToken = "tok_2m"),
+        )
+        val sel = TrialStackPolicy.select(multiOfferSameSku)
+        assertEquals(
+            "tok_first_6m",
+            sel.included.first { it.productId == "g1.2tb.ai.subs_variant" }.offerToken,
+        )
+        assertEquals(setOf("g1.2tb.ai.2months_eft"), TrialStackPolicy.shortestOnly(sel.included))
+
+        val bundleInput = listOf(
+            candidate("g1.2tb.ai.6months_eft", "P6M", offerToken = "tok_6m"),
+            candidate("g1.2tb.ai.2months_eft", "P2M", offerToken = "tok_2m"),
+            candidate("g1.2tb.ai.15months_eft", "P15M", offerToken = "tok_15m"),
+            candidate("g1.2tb.ai.18months_eft", "P18M", offerToken = "tok_18m"),
+            TrialStackCandidate(
+                productId = TrialStackPolicy.ULTRA_30TB_PRODUCT_ID,
+                offerId = null,
+                basePlanId = "monthly",
+                offerToken = "tok_ultra_paid",
+                period = "P1M",
+                firstPhaseAmountMicros = 249_990_000L,
+                months = 1.0,
+                recurringPeriod = "P1M",
+                isAutoRenewing = true,
+                phaseCount = 1,
+                firstPhaseFormattedPrice = "$249.99",
+                currencyCode = "USD",
+            ),
+        )
+        val bundle = TrialStackPolicy.selectUltraBundle(bundleInput, TrialStackPolicy.ULTRA_30TB_PRODUCT_ID)
+        assertTrue(bundle != null)
+        assertEquals(
+            listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.6months_eft", TrialStackPolicy.ULTRA_30TB_PRODUCT_ID),
+            bundle!!.orderedItems.map { it.productId },
+        )
+        assertEquals("tok_ultra_paid", bundle.ultra.offerToken)
+    }
 }

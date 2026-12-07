@@ -106,6 +106,11 @@ internal object SkuCatalog {
         "g1.20tb.m.1month_eft",
         "g1.20tb.m.3months_ip_75p.acq",
         "g1.20tb.m.annual",
+        "g1.20tb.1month_eft.acq",
+        "g1.ai.ultra.1month_eft.acq",
+        "com.google.gemini.20tb.m.1month_eft",
+        "com.google.gemini.20tb.m.3month_ip_99p",
+        "com.google.gemini.30tb.ai.pro.m.1month_eft",
     )
 
     val aiProPlusSkus: List<String> = listOf(
@@ -191,6 +196,12 @@ internal object SkuCatalog {
         "g1.ai.student",
         "g1.play.ai.student",
         "g1.2tb.ai.student",
+        "com.google.gemini.2tb.ai.m.12month_eft",
+        "com.google.gemini.2tb.ai.m.12month_ip_90p",
+        "com.google.gemini.2tb.ai.m.3month_eft",
+        "com.google.gemini.2tb.ai.m.3month_ip_99p",
+        "com.google.gemini.2tb.ai.m.1month_eft",
+        "com.google.gemini.2tb.ai.m.1month_ip_99p",
     )
 
     val storageSkus: List<String> = listOf(

@@ -25,7 +25,18 @@ internal data class TrialStackCandidate(
     val isAutoRenewing: Boolean = true,
     val hasInstallmentPlan: Boolean = false,
     val offerTags: List<String> = emptyList(),
+    val phaseCount: Int = 2,
+    val firstPhaseFormattedPrice: String = "",
+    val currencyCode: String = "",
 )
+
+internal data class UltraBundleSelection(
+    val trials: List<TrialStackCandidate>,
+    val ultra: TrialStackCandidate,
+) {
+    val orderedItems: List<TrialStackCandidate>
+        get() = trials + ultra
+}
 
 internal data class TrialStackSelection(
     val targetRecurringPeriod: String,
@@ -54,6 +65,12 @@ internal object TrialStackPolicy {
     const val P15M_PRODUCT_ID = "g1.2tb.ai.15months_eft"
     const val P18M_PRODUCT_ID = "g1.2tb.ai.18months_eft"
     const val SUBS_VARIANT_PRODUCT_ID = "g1.2tb.ai.subs_variant"
+    const val ULTRA_30TB_PRODUCT_ID = "g1.ai.pro"
+    const val ULTRA_20TB_PRODUCT_ID = "g1.20tb.v2"
+    val ultraBundleProducts: List<Pair<String, String>> = listOf(
+        "30 TB (g1.ai.pro)" to ULTRA_30TB_PRODUCT_ID,
+        "20 TB (g1.20tb.v2)" to ULTRA_20TB_PRODUCT_ID,
+    )
     val sequentialOfferOrder: List<String> = listOf(
         "12months-eft",
         "6months-eft",
@@ -270,6 +287,8 @@ internal object TrialStackPolicy {
 
     fun longestOnly(items: List<TrialStackCandidate>): Set<String> = items.lastOrNull()?.let { setOf(it.productId) }.orEmpty()
 
+    fun shortestOnly(items: List<TrialStackCandidate>): Set<String> = items.firstOrNull()?.let { setOf(it.productId) }.orEmpty()
+
     fun minimalPair(items: List<TrialStackCandidate>): Set<String> {
         if (items.size <= 2) return items.map { it.productId }.toSet()
         return setOf(items.first().productId, items.last().productId)
@@ -466,12 +485,51 @@ internal object TrialStackPolicy {
         )
     }
 
+    /**
+     * Builds the hoangsvit/google-ai PR #147 one-shot Ultra bundle:
+     * shortest-first $0 safe Pro trials (excluding 15m/18m, first eligible offer per product),
+     * followed by the single 1-phase paid monthly Ultra offer LAST.
+     */
+    fun selectUltraBundle(
+        candidates: List<TrialStackCandidate>,
+        ultraProductId: String = ULTRA_30TB_PRODUCT_ID,
+    ): UltraBundleSelection? {
+        var ultraOffer: TrialStackCandidate? = null
+        val trialPool = mutableListOf<TrialStackCandidate>()
+        val safeSet = safeProCandidateSkus.toSet()
+
+        for (candidate in candidates) {
+            if (candidate.productId.isBlank() || candidate.offerToken.isBlank()) continue
+            if (candidate.productId == ultraProductId) {
+                if (ultraOffer == null &&
+                    candidate.phaseCount == 1 &&
+                    candidate.period.equals("P1M", ignoreCase = true) &&
+                    candidate.firstPhaseAmountMicros > 0L &&
+                    candidate.isAutoRenewing &&
+                    !candidate.hasInstallmentPlan
+                ) {
+                    ultraOffer = candidate.copy(months = 1.0, recurringPeriod = "P1M")
+                }
+                continue
+            }
+            if (candidate.productId in safeSet) {
+                trialPool.add(candidate)
+            }
+        }
+        val resolvedUltra = ultraOffer ?: return null
+        val trialSelection = select(trialPool, includeRiskyLong = false)
+        return UltraBundleSelection(
+            trials = trialSelection.included,
+            ultra = resolvedUltra,
+        )
+    }
+
     private fun isPreferredOffer(candidate: TrialStackCandidate, existing: TrialStackCandidate): Boolean {
         val candidateRestricted = isRestrictedOfferMetadata(candidate)
         val existingRestricted = isRestrictedOfferMetadata(existing)
-        if (candidateRestricted != existingRestricted) {
-            return !candidateRestricted
-        }
-        return candidate.months > existing.months
+        // Only replace Play's first returned offer if the first was partner/OEM-restricted
+        // and a later offer is unrestricted. Never swap an unrestricted first offer for a
+        // longer later offer (matching hoangsvit/google-ai, Dgkncn, Warpshlczy, SQKhanh).
+        return existingRestricted && !candidateRestricted
     }
 }

@@ -22,6 +22,9 @@ internal object HookDiagnostics {
     private var lastCheckout: String? = null
 
     @Volatile
+    private var lastLaunchTrace: String? = null
+
+    @Volatile
     private var billingCountry: String? = null
 
     private val installed = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -52,6 +55,10 @@ internal object HookDiagnostics {
 
     fun recordLastCheckout(summary: String) {
         lastCheckout = summary
+    }
+
+    fun recordLastLaunchTrace(trace: String) {
+        lastLaunchTrace = trace
     }
 
     fun recordBillingCountry(countryCode: String?) {
@@ -101,6 +108,9 @@ internal object HookDiagnostics {
         lastCheckout?.let {
             append("Last checkout: $it\n")
         }
+        lastLaunchTrace?.let {
+            append("Last launch trace: $it\n")
+        }
     }
 
     internal fun resetForTest() {
@@ -110,6 +120,7 @@ internal object HookDiagnostics {
         attachedCount = 0
         lastScan = null
         lastCheckout = null
+        lastLaunchTrace = null
         billingCountry = null
         installed.clear()
         failed.clear()

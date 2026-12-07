@@ -165,6 +165,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.menu_full_scan, allSkus.size),
             text(activity, R.string.menu_stack_trials),
             text(activity, R.string.menu_sequential_stack),
+            text(activity, R.string.menu_ultra_bundle),
             text(activity, R.string.menu_plan_a),
             text(activity, R.string.menu_custom_sku),
             text(activity, R.string.menu_account, accountSummary(activity)),
@@ -181,12 +182,13 @@ internal class BillingSession(activity: Activity) {
                     2 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
                     3 -> startTrialStackFlow()
                     4 -> startSequentialProStackFlow()
-                    5 -> showPlanAMenu()
-                    6 -> showCustomSkuDialog(activity)
-                    7 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
-                    8 -> queryActiveSubscriptions()
-                    9 -> showPaymentsGuide(activity)
-                    10 -> showDiagnostics()
+                    5 -> showUltraBundlePicker(activity)
+                    6 -> showPlanAMenu()
+                    7 -> showCustomSkuDialog(activity)
+                    8 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    9 -> queryActiveSubscriptions()
+                    10 -> showPaymentsGuide(activity)
+                    11 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -1414,6 +1416,13 @@ internal class BillingSession(activity: Activity) {
                     .build()
                 paramsBuilder.setSubscriptionUpdateParams(updateParams)
             }
+            val offerTag = offer.details.offerId ?: offer.details.basePlanId
+            val modeTag = replacement?.let { "upgrade(mode=${it.prorationMode}, oldTokenLen=${it.oldSubscription.purchaseToken.length})" } ?: "new"
+            recordLaunchTrace(
+                flow = "single",
+                itemsSummary = "${offer.product.productId}[$offerTag]",
+                mode = modeTag,
+            )
             executeBillingFlow(
                 activity = activity,
                 billing = billing,
@@ -1549,6 +1558,9 @@ internal class BillingSession(activity: Activity) {
             isAutoRenewing = recurringPhase.recurrenceMode == OfferPhase.RECURRENCE_INFINITE,
             hasInstallmentPlan = entry.rawMeta.hasInstallmentPlan,
             offerTags = entry.details.offerTags,
+            phaseCount = entry.phases.size,
+            firstPhaseFormattedPrice = firstPhase.formattedPrice,
+            currencyCode = firstPhase.currencyCode,
         )
     }
 
@@ -1774,6 +1786,7 @@ internal class BillingSession(activity: Activity) {
         )
         val entries = arrayOf(
             text(activity, R.string.preset_recommended),
+            text(activity, R.string.preset_shortest_only),
             text(activity, R.string.preset_longest_only),
             text(activity, R.string.preset_minimal_pair),
             text(activity, R.string.preset_drop_longest),
@@ -1792,17 +1805,18 @@ internal class BillingSession(activity: Activity) {
                 if (!isCurrent(id)) return@setItems
                 when (index) {
                     0 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, group.selection.defaultSelectedProductIds, onRescanAccount)
-                    1 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.longestOnly(allItems), onRescanAccount)
-                    2 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.minimalPair(currentPicked), onRescanAccount)
-                    3 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.withoutLongest(currentPicked), onRescanAccount)
-                    4 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.firstHalf(currentPicked), onRescanAccount)
-                    5 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
-                    6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, allItems.map { it.productId }.toSet(), onRescanAccount)
-                    7 -> toggleTrialStackRiskyLong(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
-                    8 -> startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = true)
-                    9 -> startSequentialProStackFlow()
-                    10 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
-                    11 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    1 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.shortestOnly(allItems), onRescanAccount)
+                    2 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.longestOnly(allItems), onRescanAccount)
+                    3 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.minimalPair(currentPicked), onRescanAccount)
+                    4 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.withoutLongest(currentPicked), onRescanAccount)
+                    5 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.firstHalf(currentPicked), onRescanAccount)
+                    6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
+                    7 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, allItems.map { it.productId }.toSet(), onRescanAccount)
+                    8 -> toggleTrialStackRiskyLong(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
+                    9 -> startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = true)
+                    10 -> startSequentialProStackFlow()
+                    11 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
+                    12 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
@@ -2131,6 +2145,8 @@ internal class BillingSession(activity: Activity) {
                 .setProductDetailsParamsList(paramsList)
                 .build()
             val label = "stack:${items.size}_trials"
+            val traceItems = items.joinToString(",") { "${it.productId}[${it.offerId ?: it.basePlanId}:${it.period}]" }
+            recordLaunchTrace(flow = "trial_stack(${items.size})", itemsSummary = traceItems, mode = "new")
             pendingTrialStack = PendingTrialStack(
                 productMap = productMap,
                 rawCandidates = rawCandidates,
@@ -2177,8 +2193,8 @@ internal class BillingSession(activity: Activity) {
             append(" | accountName=$injectedHint")
         }
         val skuLines = failedStack.picked.joinToString("\n") { item ->
-            val offerHint = item.offerId?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            "- ${item.productId}$offerHint"
+            val offerHint = item.offerId?.takeIf { it.isNotBlank() } ?: item.basePlanId
+            "- ${item.productId} ($offerHint, ${item.period})"
         }
         onUi(id) { activity ->
             val builder = AlertDialog.Builder(activity)
@@ -2217,9 +2233,9 @@ internal class BillingSession(activity: Activity) {
                         }
                     }
             } else if (failedStack.picked.size > 1) {
-                val singleLongest = failedStack.picked.last()
+                val singleShortest = failedStack.picked.first()
                 builder
-                    .setPositiveButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
+                    .setPositiveButton(text(activity, R.string.action_test_single_shortest)) { _, _ ->
                         if (isCurrent(id)) {
                             refreshAndLaunchTrialStack(
                                 activity = activity,
@@ -2228,7 +2244,7 @@ internal class BillingSession(activity: Activity) {
                                 rawCandidates = failedStack.rawCandidates,
                                 includeRiskyLong = failedStack.includeRiskyLong,
                                 group = failedStack.group,
-                                picked = listOf(singleLongest),
+                                picked = listOf(singleShortest),
                                 onRescanAccount = failedStack.onRescanAccount,
                             )
                         }
@@ -2287,7 +2303,7 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
-    private fun startSequentialProStackFlow() {
+    private fun startSequentialProStackFlow(manualToken: String? = null) {
         if (closed) return
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
@@ -2313,13 +2329,29 @@ internal class BillingSession(activity: Activity) {
                     }
                     val steps = TrialStackPolicy.selectSequentialVariantOffers(toTrialStackCandidates(entries))
                     queryGoogleOneRecords(billing, currentId) { _, records ->
+                        val effectiveRecords = if (!manualToken.isNullOrBlank()) {
+                            listOf(
+                                SubscriptionRecord(
+                                    orderId = "manual-token",
+                                    packageName = SubscriptionPolicy.GOOGLE_ONE_PACKAGE,
+                                    products = listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID),
+                                    purchaseToken = manualToken.trim(),
+                                    purchaseState = SubscriptionRecord.STATE_PURCHASED,
+                                    isAutoRenewing = true,
+                                    isAcknowledged = true,
+                                    purchaseTime = 0L,
+                                ),
+                            )
+                        } else {
+                            records
+                        }
                         onUi(currentId) { currentActivity ->
                             showSequentialProStackDialog(
                                 activity = currentActivity,
                                 id = currentId,
                                 steps = steps,
                                 entryByOfferKey = entryByOfferKey,
-                                activeRecords = records,
+                                activeRecords = effectiveRecords,
                             )
                         }
                     }
@@ -2358,7 +2390,11 @@ internal class BillingSession(activity: Activity) {
         }
         val activeSub = SubscriptionPolicy.findReplaceable(activeRecords).firstOrNull()
             ?: activeRecords.firstOrNull { it.isPurchased && it.purchaseToken.isNotBlank() }
-        val modeTag = if (activeSub != null) "upgrade mode=5" else "new sub"
+        val modeTag = when {
+            activeSub == null -> "new sub"
+            !activeSub.isAutoRenewing -> "canceled!"
+            else -> "upgrade mode=5"
+        }
         val labels = steps.mapIndexed { idx, item ->
             "${idx + 1}. ${item.offerId ?: item.basePlanId} | ${item.period} -> ${item.recurringPeriod} [$modeTag]"
         }.toTypedArray()
@@ -2369,6 +2405,9 @@ internal class BillingSession(activity: Activity) {
                 val chosen = steps[index]
                 val offerEntry = entryByOfferKey["${chosen.productId}|${chosen.offerId.orEmpty().lowercase()}"] ?: return@setItems
                 confirmSequentialProStep(activity, id, chosen, offerEntry, activeSub)
+            }
+            .setPositiveButton(text(activity, R.string.action_paste_token)) { _, _ ->
+                if (isCurrent(id)) showPasteTokenDialog(activity)
             }
             .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                 if (isCurrent(id)) {
@@ -2381,6 +2420,28 @@ internal class BillingSession(activity: Activity) {
             .show()
     }
 
+    private fun showPasteTokenDialog(activity: Activity) {
+        val input = EditText(activity).apply {
+            hint = text(activity, R.string.seq_stack_paste_token_hint)
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.seq_stack_paste_token_title))
+            .setMessage(text(activity, R.string.seq_stack_paste_token_message))
+            .setView(input)
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+                val raw = input.text?.toString()?.trim().orEmpty()
+                if (raw.length < 16) {
+                    toastShort(R.string.seq_stack_token_invalid)
+                } else {
+                    toastShort(R.string.seq_stack_token_applied)
+                    startSequentialProStackFlow(manualToken = raw)
+                }
+            }
+            .show()
+    }
+
     private fun confirmSequentialProStep(
         activity: Activity,
         id: Int,
@@ -2389,10 +2450,33 @@ internal class BillingSession(activity: Activity) {
         activeSub: SubscriptionRecord?,
     ) {
         val offerLabel = step.offerId ?: step.basePlanId
+        if (activeSub != null && !activeSub.isAutoRenewing) {
+            val message = text(
+                activity,
+                R.string.seq_stack_confirm_upgrade,
+                trialStackAccountSummary(activity),
+                formatRecordLabel(activeSub),
+                offerLabel,
+                step.period,
+                text(activity, R.string.seq_stack_canceled_warning),
+            )
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.seq_stack_title))
+                .setMessage(message)
+                .setPositiveButton(text(activity, R.string.action_manage_play)) { _, _ ->
+                    openPlaySubscriptions(activity)
+                }
+                .setNeutralButton(text(activity, R.string.action_resubscribe_no_update)) { _, _ ->
+                    if (!isCurrent(id)) return@setNeutralButton
+                    launchSequentialOfferFresh(activity, id, offerEntry, replacement = null)
+                }
+                .setNegativeButton(text(activity, R.string.action_cancel), null)
+                .show()
+            return
+        }
         val message = if (activeSub == null) {
             text(activity, R.string.seq_stack_confirm_new, trialStackAccountSummary(activity), offerLabel, step.period)
         } else {
-            val warn = if (!activeSub.isAutoRenewing) text(activity, R.string.seq_stack_autorenew_warning) else ""
             text(
                 activity,
                 R.string.seq_stack_confirm_upgrade,
@@ -2400,7 +2484,7 @@ internal class BillingSession(activity: Activity) {
                 formatRecordLabel(activeSub),
                 offerLabel,
                 step.period,
-                warn,
+                "",
             )
         }
         AlertDialog.Builder(activity)
@@ -2415,20 +2499,223 @@ internal class BillingSession(activity: Activity) {
                         prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
                     )
                 }
-                connectBilling(
-                    activity = activity,
-                    id = id,
-                    autoReconnect = false,
-                    fetchCountry = false,
-                    onReady = { freshBilling ->
-                        refreshOfferAndLaunch(activity, freshBilling, id, offerEntry, replacement)
-                    },
-                    onConnectFailed = { code, msg ->
-                        showErrorDialog(id, text(activity, R.string.error_connect_failed, code, msg))
-                    },
-                )
+                launchSequentialOfferFresh(activity, id, offerEntry, replacement)
             }
             .show()
+    }
+
+    private fun launchSequentialOfferFresh(
+        activity: Activity,
+        id: Int,
+        offerEntry: OfferEntry,
+        replacement: ReplacementRequest?,
+    ) {
+        connectBilling(
+            activity = activity,
+            id = id,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { freshBilling ->
+                refreshOfferAndLaunch(activity, freshBilling, id, offerEntry, replacement)
+            },
+            onConnectFailed = { code, msg ->
+                showErrorDialog(id, text(activity, R.string.error_connect_failed, code, msg))
+            },
+        )
+    }
+
+    private fun showUltraBundlePicker(activity: Activity) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        val choices = TrialStackPolicy.ultraBundleProducts
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.ultra_bundle_pick_title))
+            .setItems(choices.map { it.first }.toTypedArray()) { _, index ->
+                startUltraBundleFlow(choices[index].second)
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun startUltraBundleFlow(ultraProductId: String) {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        AccountHint.setAutoInjectionSuppressed(true)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_trial_stack)
+        val querySkus = TrialStackPolicy.safeProCandidateSkus + ultraProductId
+
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, currentId, querySkus) { products ->
+                    val entries = products.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
+                        }
+                    }
+                    val bundle = TrialStackPolicy.selectUltraBundle(toTrialStackCandidates(entries), ultraProductId)
+                    onUi(currentId) { currentActivity ->
+                        if (bundle == null) {
+                            AlertDialog.Builder(currentActivity)
+                                .setTitle(text(currentActivity, R.string.ultra_bundle_title))
+                                .setMessage(
+                                    text(
+                                        currentActivity,
+                                        R.string.ultra_bundle_empty,
+                                        ultraProductId,
+                                        trialStackAccountSummary(currentActivity),
+                                    ),
+                                )
+                                .setPositiveButton(text(currentActivity, R.string.action_account)) { _, _ ->
+                                    if (isCurrent(currentId)) {
+                                        showAccountPicker(currentActivity, currentId, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
+                                            startUltraBundleFlow(ultraProductId)
+                                        }
+                                    }
+                                }
+                                .setNegativeButton(text(currentActivity, R.string.action_ok), null)
+                                .show()
+                        } else {
+                            confirmUltraBundle(currentActivity, currentId, ultraProductId, bundle)
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun confirmUltraBundle(
+        activity: Activity,
+        id: Int,
+        ultraProductId: String,
+        bundle: UltraBundleSelection,
+    ) {
+        val trialLines = if (bundle.trials.isEmpty()) {
+            text(activity, R.string.ultra_bundle_no_trials)
+        } else {
+            bundle.trials.mapIndexed { idx, item ->
+                "${idx + 1}. ${item.productId} (${item.offerId ?: item.basePlanId}, ${item.period})"
+            }.joinToString("\n")
+        }
+        val priceText = bundle.ultra.firstPhaseFormattedPrice.ifBlank { "${bundle.ultra.firstPhaseAmountMicros} micros" }
+        val message = text(
+            activity,
+            R.string.ultra_bundle_confirm,
+            trialStackAccountSummary(activity),
+            bundle.ultra.productId,
+            priceText,
+            bundle.ultra.period,
+            bundle.trials.size,
+            trialLines,
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.ultra_bundle_title))
+            .setMessage(message)
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                if (!isCurrent(id)) return@setPositiveButton
+                refreshAndLaunchUltraBundle(activity, id, ultraProductId, bundle)
+            }
+            .show()
+    }
+
+    private fun refreshAndLaunchUltraBundle(
+        activity: Activity,
+        id: Int,
+        ultraProductId: String,
+        reviewed: UltraBundleSelection,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        AccountHint.setAutoInjectionSuppressed(true)
+        toastShort(R.string.status_refreshing_offer)
+        val querySkus = reviewed.orderedItems.map { it.productId }
+        connectBilling(
+            activity = activity,
+            id = id,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, id, querySkus) { products ->
+                    val freshMap = products.associateBy { it.productId }
+                    val entries = products.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
+                        }
+                    }
+                    val freshBundle = TrialStackPolicy.selectUltraBundle(toTrialStackCandidates(entries), ultraProductId)
+                    onUi(id) { currentActivity ->
+                        if (freshBundle == null || freshBundle.ultra.firstPhaseAmountMicros != reviewed.ultra.firstPhaseAmountMicros) {
+                            showErrorDialog(id, text(currentActivity, R.string.error_offer_unavailable))
+                            return@onUi
+                        }
+                        launchUltraBundleCheckout(currentActivity, billing, id, freshMap, freshBundle)
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(id, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun launchUltraBundleCheckout(
+        activity: Activity,
+        billing: BillingClient,
+        id: Int,
+        productMap: Map<String, ProductDetails>,
+        bundle: UltraBundleSelection,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        if (!billing.isReady) {
+            showErrorDialog(id, text(activity, R.string.error_disconnected))
+            return
+        }
+        val items = bundle.orderedItems
+        val paramsList = items.mapNotNull { candidate ->
+            val product = productMap[candidate.productId] ?: return@mapNotNull null
+            BillingFlowParams.ProductDetailsParams.newBuilder()
+                .setProductDetails(product)
+                .setOfferToken(candidate.offerToken)
+                .build()
+        }
+        if (paramsList.size != items.size) {
+            showErrorDialog(id, text(activity, R.string.error_offer_unavailable))
+            return
+        }
+        try {
+            val flowParams = BillingFlowParams.newBuilder()
+                .setProductDetailsParamsList(paramsList)
+                .build()
+            val traceItems = items.joinToString(",") { "${it.productId}[${it.offerId ?: it.basePlanId}:${it.period}]" }
+            recordLaunchTrace(flow = "ultra_bundle(${items.size})", itemsSummary = traceItems, mode = "new")
+            executeBillingFlow(
+                activity = activity,
+                billing = billing,
+                id = id,
+                skuLabel = "ultra_bundle:${bundle.ultra.productId}+${bundle.trials.size}trials",
+                params = flowParams,
+                expectedProducts = items.map { it.productId }.toSet(),
+            )
+        } catch (t: Throwable) {
+            awaitingCheckoutCallback = false
+            Log.e(TAG, "Ultra bundle launch threw", t)
+            showErrorDialog(id, text(activity, R.string.error_checkout_exception, t.javaClass.simpleName))
+        }
+    }
+
+    private fun recordLaunchTrace(flow: String, itemsSummary: String, mode: String) {
+        val injected = AccountHint.resolveInjectionAccount()?.let(AccountHint::mask) ?: "none(play-default)"
+        val trace = "$flow | mode=$mode | accountInject=$injected | items=$itemsSummary"
+        HookDiagnostics.recordLastLaunchTrace(trace)
+        Log.i(TAG, "Launching Play Billing: $trace")
     }
 
     private fun showPlanAMenu() {
@@ -2640,6 +2927,18 @@ internal class BillingSession(activity: Activity) {
                 flowBuilder.setSubscriptionUpdateParams(updateParams)
             }
             pendingPlanASpec = spec
+            val traceItems = spec.items.joinToString(",") { item ->
+                when {
+                    item.keep -> "${item.productId}[keep]"
+                    item.replaceFrom != null -> "${item.productId}[replace:${item.replaceFrom}]"
+                    else -> "${item.productId}[new]"
+                }
+            }
+            recordLaunchTrace(
+                flow = "planA:${spec.stage}",
+                itemsSummary = traceItems,
+                mode = if (spec.oldToken.isNotBlank()) "update(oldTokenLen=${spec.oldToken.length})" else "new",
+            )
             executeBillingFlow(
                 activity = activity,
                 billing = billing,

@@ -10,6 +10,7 @@
     <string name="menu_full_scan">Full Catalog Scan (%1$d SKUs)</string>
     <string name="menu_stack_trials">Stack Free Trials by Tier (1 Checkout)</string>
     <string name="menu_sequential_stack">Sequential Pro Stack (12+6+6m, 1-by-1)</string>
+    <string name="menu_ultra_bundle">Ultra One-Shot Bundle (Pro + Paid Ultra)</string>
     <string name="menu_plan_a">Multi-Line Ultra (Plan A)</string>
     <string name="menu_custom_sku">Add Custom SKU</string>
     <string name="menu_account">Account: %1$s</string>
@@ -30,6 +31,7 @@
     <string name="stack_picker_title">%1$s (%2$d | %3$s)</string>
     <string name="stack_presets_title">Cart Presets &amp; Conflict Isolation</string>
     <string name="preset_recommended">Recommended (Core Safe Set)</string>
+    <string name="preset_shortest_only">Shortest Single Trial (1 SKU - Sanity Check)</string>
     <string name="preset_longest_only">Longest Single Trial (1 SKU - Lowest Risk)</string>
     <string name="preset_minimal_pair">Minimal Pair (Shortest + Longest)</string>
     <string name="preset_drop_longest">Drop Longest Item (Skip Last)</string>
@@ -60,15 +62,29 @@
     <string name="stack_failure_title">Play Rejected Checkout: %1$s</string>
     <string name="stack_failure_message">Account: %1$s | Play country: %2$s\nResult: %5$s\nCart (%3$d SKU):\n%4$s\n\nWhy Play shows \"The item you requested is not available for purchase\":\n- In a multi-SKU cart, ONE region-locked, partner-gated, withdrawn (e.g. 18m/15m), or previously-used SKU rejects the ENTIRE cart.\n- Account already had Google One (lost new-user trial eligibility) or Play Store is signed into a different Google account.\n\nTap Test Single Longest (1 SKU) to isolate whether the cart or the account was rejected, or use Bisect / Presets to drop the failing SKU.</string>
     <string name="action_continue_remaining">Continue (%1$d)</string>
+    <string name="action_test_single_shortest">Test 1 SKU (Shortest)</string>
     <string name="action_test_single_longest">Test 1 SKU (Longest)</string>
     <string name="action_bisect_presets">Bisect / Presets</string>
     <string name="action_try_next_sku">Try Next (%1$s)</string>
     <string name="action_retry_play_default">Retry w/ Play Default</string>
+    <string name="action_paste_token">Paste Token</string>
+    <string name="action_resubscribe_no_update">Resubscribe (No Update)</string>
     <string name="seq_stack_title">Sequential Pro Stack (subs_variant)</string>
     <string name="seq_stack_empty">No $0 free-trial offers were returned on g1.2tb.ai.subs_variant for %1$s.\n\nEnsure Google Play Store is on an eligible clean account/country, or try Stack Free Trials by Tier.</string>
     <string name="seq_stack_confirm_new">Account: %1$s\nMode: Step 1 New Single-SKU Checkout\nSKU: g1.2tb.ai.subs_variant (%2$s | %3$s)\n\nLaunches a standard single-item checkout (no multi-SKU cart). Confirm $0.00 today in Google Play. Keep auto-renew ON if you plan to stack +6m steps next.</string>
     <string name="seq_stack_confirm_upgrade">Account: %1$s\nMode: Upgrade Stack (CHARGE_FULL_PRICE=5)\nExisting plan: %2$s\nNext offer: g1.2tb.ai.subs_variant (%3$s | %4$s)%5$s\n\nLaunches a single-item Play Billing upgrade that extends your existing subscription when eligible. Verify $0.00 today and the extended renewal date in Google Play before confirming.</string>
     <string name="seq_stack_autorenew_warning">\n\nWarning: Auto-renew appears OFF on your existing subscription. Google Play may reject stacking until auto-renew is active.</string>
+    <string name="seq_stack_canceled_warning">\n\nAuto-renew is OFF on this subscription. Sending Upgrade mode=5 on a canceled subscription triggers ITEM_UNAVAILABLE in Google Play.\n\nOpen Play Subscriptions to resume auto-renew first, or tap Resubscribe (No Update) to launch a plain same-SKU checkout without SubscriptionUpdateParams.</string>
+    <string name="seq_stack_paste_token_title">Paste Active Purchase Token</string>
+    <string name="seq_stack_paste_token_message">If Play Billing returned no active subscriptions on Android 16/17, paste the active Google One purchaseToken (e.g. from library.db or Diagnostics) to launch Upgrade mode=5:</string>
+    <string name="seq_stack_paste_token_hint">Paste purchaseToken...</string>
+    <string name="seq_stack_token_invalid">Token looks too short (needs at least 16 characters).</string>
+    <string name="seq_stack_token_applied">Using pasted purchase token for Upgrade mode=5.</string>
+    <string name="ultra_bundle_title">Ultra One-Shot Bundle (Paid)</string>
+    <string name="ultra_bundle_pick_title">Choose Paid Ultra Plan (Added Last)</string>
+    <string name="ultra_bundle_empty">No regular 1-phase paid monthly Ultra offer was returned for %1$s on %2$s.\n\nEnsure Play Store is signed into an eligible account and country.</string>
+    <string name="ultra_bundle_confirm">PAID CHECKOUT WARNING (NOT FREE)\nAccount: %1$s\nUltra plan (last item): %2$s (%3$s / %4$s)\nEstimated due today: %3$s (confirm actual total in Google Play)\n\nPro $0 free trials bundled before Ultra (%5$d):\n%6$s\n\nOpening Play checkout does not charge you until you manually tap Subscribe. Google Play decides final eligibility, total due today, and renewal dates.</string>
+    <string name="ultra_bundle_no_trials">(None - Ultra paid monthly only)</string>
     <string name="plan_a_title">Multi-Line Ultra (Plan A)</string>
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -&gt; g1.ai.pro).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>
