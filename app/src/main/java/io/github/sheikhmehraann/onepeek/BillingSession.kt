@@ -58,6 +58,7 @@ internal class BillingSession(activity: Activity) {
     private val planAStore = PlanAStateStore(activity.applicationContext)
     private var pendingPlanASpec: PlanACheckoutSpec? = null
     private var pendingTrialStack: PendingTrialStack? = null
+    private var lastTrialStackPartialNote: String? = null
 
     @Volatile
     private var requestId = 0
@@ -81,6 +82,51 @@ internal class BillingSession(activity: Activity) {
         val picked: List<TrialStackCandidate>,
         val onRescanAccount: () -> Unit,
     )
+
+    private data class BatchQueryOutcome(
+        val products: List<ProductDetails>,
+        val unfetchedProducts: List<UnfetchedProduct> = emptyList(),
+        val failedBatchCount: Int = 0,
+        val lastErrorCode: Int? = null,
+        val lastErrorMessage: String = "",
+    ) {
+        val scanState: OfferScanState
+            get() = TrialStackPolicy.classifyScanState(
+                fetchedProductCount = products.size,
+                unfetchedCount = unfetchedProducts.size,
+                hadBatchError = failedBatchCount > 0,
+            )
+
+        val isIncomplete: Boolean
+            get() = unfetchedProducts.isNotEmpty() || failedBatchCount > 0
+
+        fun unfetchedByProductId(): Map<String, Int> = unfetchedProducts.associate { it.productId to it.statusCode }
+
+        fun formatIncompleteBreakdown(): String {
+            var noOffer = 0
+            var notFound = 0
+            var invalid = 0
+            var other = 0
+            for (item in unfetchedProducts) {
+                when (item.statusCode) {
+                    UnfetchedProduct.StatusCode.NO_ELIGIBLE_OFFER -> noOffer += 1
+                    UnfetchedProduct.StatusCode.PRODUCT_NOT_FOUND -> notFound += 1
+                    UnfetchedProduct.StatusCode.INVALID_PRODUCT_ID_FORMAT -> invalid += 1
+                    else -> other += 1
+                }
+            }
+            return buildList {
+                if (noOffer > 0) add("no-offer=$noOffer")
+                if (notFound > 0) add("not-found=$notFound")
+                if (invalid > 0) add("invalid=$invalid")
+                if (other > 0) add("other=$other")
+                if (failedBatchCount > 0) {
+                    val err = lastErrorCode?.let { " code=$it" }.orEmpty()
+                    add("failed-batches=$failedBatchCount$err")
+                }
+            }.joinToString(", ")
+        }
+    }
 
     private enum class FilterMode {
         ULTRA_FREE_TRIALS,
@@ -1482,24 +1528,56 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
+    private fun unfetchedStatusLabel(statusCode: Int): String = when (statusCode) {
+        UnfetchedProduct.StatusCode.NO_ELIGIBLE_OFFER -> "NO_ELIGIBLE_OFFER"
+        UnfetchedProduct.StatusCode.PRODUCT_NOT_FOUND -> "PRODUCT_NOT_FOUND"
+        UnfetchedProduct.StatusCode.INVALID_PRODUCT_ID_FORMAT -> "INVALID_ID"
+        else -> "STATUS_$statusCode"
+    }
+
     private fun querySingleBatchProducts(
         billing: BillingClient,
         id: Int,
         skus: List<String>,
-        onSuccess: (List<ProductDetails>) -> Unit,
+        flowLabel: String = "single_batch",
+        onSuccess: (BatchQueryOutcome) -> Unit,
     ) {
         val activity = activityRef.get() ?: return
         val batches = SkuCatalog.chunkSkus(skus)
         if (batches.isEmpty()) {
-            onSuccess(emptyList())
+            onSuccess(BatchQueryOutcome(emptyList()))
             return
         }
         val collected = LinkedHashMap<String, ProductDetails>()
+        val unfetched = LinkedHashMap<String, UnfetchedProduct>()
+        var failedBatches = 0
+        var lastErrorCode: Int? = null
+        var lastErrorMessage = ""
 
         fun queryNext(index: Int) {
             if (!isCurrent(id)) return
             if (index >= batches.size) {
-                onSuccess(collected.values.toList())
+                val errorCode = lastErrorCode
+                if (collected.isEmpty() && unfetched.isEmpty() && failedBatches > 0 && errorCode != null) {
+                    showErrorDialog(
+                        id,
+                        text(activity, R.string.error_query_failed, errorCode, lastErrorMessage),
+                    )
+                    return
+                }
+                val outcome = BatchQueryOutcome(
+                    products = collected.values.toList(),
+                    unfetchedProducts = unfetched.values.toList(),
+                    failedBatchCount = failedBatches,
+                    lastErrorCode = lastErrorCode,
+                    lastErrorMessage = lastErrorMessage,
+                )
+                val breakdown = outcome.formatIncompleteBreakdown()
+                val detail = if (breakdown.isNotEmpty()) " ($breakdown)" else ""
+                HookDiagnostics.recordScanSummary(
+                    "$flowLabel: state=${outcome.scanState.name.lowercase()} | fetched=${outcome.products.size}/${skus.size} | unfetched=${outcome.unfetchedProducts.size}$detail",
+                )
+                onSuccess(outcome)
                 return
             }
             val done = AtomicBoolean(false)
@@ -1526,18 +1604,20 @@ internal class BillingSession(activity: Activity) {
                             uiHandler.removeCallbacks(watchdog)
                             if (!isCurrent(id)) return@post
                             if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                                if (collected.isNotEmpty()) {
-                                    onSuccess(collected.values.toList())
-                                } else {
-                                    showErrorDialog(
-                                        id,
-                                        text(activity, R.string.error_query_failed, result.responseCode, result.debugMessage),
-                                    )
-                                }
+                                failedBatches += 1
+                                lastErrorCode = result.responseCode
+                                lastErrorMessage = result.debugMessage
+                                Log.w(TAG, "$flowLabel batch ${index + 1}/${batches.size} failed: code=${result.responseCode} (${result.debugMessage})")
+                                queryNext(index + 1)
                                 return@post
                             }
                             for (product in queryResult.productDetailsList) {
                                 collected[product.productId] = product
+                            }
+                            for (item in queryResult.unfetchedProductList) {
+                                if (item.productId !in collected) {
+                                    unfetched[item.productId] = item
+                                }
                             }
                             queryNext(index + 1)
                         }
@@ -1611,7 +1691,9 @@ internal class BillingSession(activity: Activity) {
             autoReconnect = false,
             fetchCountry = true,
             onReady = { billing ->
-                querySingleBatchProducts(billing, currentId, querySkus) { products ->
+                val flowLabel = if (allTiers) "trial_stack_all" else "trial_stack"
+                querySingleBatchProducts(billing, currentId, querySkus, flowLabel) { outcome ->
+                    val products = outcome.products
                     val productMap = products.associateBy { it.productId }
                     val entries = products.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
@@ -1620,12 +1702,23 @@ internal class BillingSession(activity: Activity) {
                     }
                     val rawCandidates = toTrialStackCandidates(entries)
                     onUi(currentId) { currentActivity ->
+                        lastTrialStackPartialNote = if (outcome.scanState == OfferScanState.PARTIAL) {
+                            text(
+                                currentActivity,
+                                R.string.scan_partial_warning,
+                                outcome.unfetchedProducts.size + outcome.failedBatchCount,
+                                outcome.formatIncompleteBreakdown(),
+                            )
+                        } else {
+                            null
+                        }
                         showTrialStackGroups(
                             activity = currentActivity,
                             id = currentId,
                             productMap = productMap,
                             rawCandidates = rawCandidates,
                             includeRiskyLong = includeRiskyLong,
+                            incompleteDetail = if (outcome.isIncomplete) outcome.formatIncompleteBreakdown() else null,
                         ) {
                             startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = allTiers)
                         }
@@ -1644,15 +1737,23 @@ internal class BillingSession(activity: Activity) {
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
         includeRiskyLong: Boolean,
+        incompleteDetail: String? = null,
         onRescanAccount: () -> Unit,
     ) {
         AccountHint.setAutoInjectionSuppressed(false)
         val groups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = includeRiskyLong)
         if (groups.isEmpty()) {
             val hasRiskyOnly = !includeRiskyLong && TrialStackPolicy.hasExcludedRiskyLong(rawCandidates)
+            val emptyMessage = buildString {
+                append(text(activity, R.string.stack_dialog_empty, trialStackAccountSummary(activity), billingCountryLabel()))
+                if (!incompleteDetail.isNullOrBlank()) {
+                    append("\n\n")
+                    append(text(activity, R.string.error_scan_incomplete, incompleteDetail))
+                }
+            }
             val emptyDialog = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.menu_stack_trials))
-                .setMessage(text(activity, R.string.stack_dialog_empty, trialStackAccountSummary(activity), billingCountryLabel()))
+                .setMessage(emptyMessage)
                 .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
@@ -1954,6 +2055,7 @@ internal class BillingSession(activity: Activity) {
             if (unsupportedRegion != null) {
                 append(text(activity, R.string.stack_multiline_region_warning, unsupportedRegion))
             }
+            lastTrialStackPartialNote?.let { append(it) }
             if (picked.any(TrialStackPolicy::isRiskyLongOffer)) {
                 append(text(activity, R.string.stack_p15m_included_warning))
             }
@@ -2054,8 +2156,18 @@ internal class BillingSession(activity: Activity) {
             autoReconnect = false,
             fetchCountry = false,
             onReady = { billing ->
-                querySingleBatchProducts(billing, id, picked.map { it.productId }) { freshProducts ->
+                querySingleBatchProducts(billing, id, picked.map { it.productId }, "trial_stack_refresh") { outcome ->
                     if (!isCurrent(id)) return@querySingleBatchProducts
+                    if (outcome.scanState == OfferScanState.UNAVAILABLE) {
+                        onUi(id) { currentActivity ->
+                            showErrorDialog(
+                                id,
+                                text(currentActivity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()),
+                            )
+                        }
+                        return@querySingleBatchProducts
+                    }
+                    val freshProducts = outcome.products
                     val freshMap = freshProducts.associateBy { it.productId }
                     val freshEntries = freshProducts.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
@@ -2067,6 +2179,7 @@ internal class BillingSession(activity: Activity) {
                         freshCandidates = toTrialStackCandidates(freshEntries),
                         includeRiskyLong = includeRiskyLong,
                     )
+                    val unfetchedReasons = outcome.unfetchedByProductId()
                     onUi(id) { currentActivity ->
                         if (match.missingProductIds.isNotEmpty()) {
                             showTrialStackRefreshPartialDialog(
@@ -2078,6 +2191,7 @@ internal class BillingSession(activity: Activity) {
                                 includeRiskyLong = includeRiskyLong,
                                 group = group,
                                 match = match,
+                                unfetchedReasons = unfetchedReasons,
                                 onRescanAccount = onRescanAccount,
                             )
                         } else {
@@ -2111,9 +2225,13 @@ internal class BillingSession(activity: Activity) {
         includeRiskyLong: Boolean,
         group: TrialStackGroup,
         match: FreshTrialStackMatch,
+        unfetchedReasons: Map<String, Int> = emptyMap(),
         onRescanAccount: () -> Unit,
     ) {
-        val missingText = match.missingProductIds.joinToString(", ")
+        val missingText = match.missingProductIds.joinToString(", ") { sku ->
+            val reason = unfetchedReasons[sku]?.let(::unfetchedStatusLabel)
+            if (reason != null) "$sku [$reason]" else sku
+        }
         val builder = AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.stack_refresh_partial_title))
         if (match.matched.isEmpty()) {
@@ -2394,7 +2512,8 @@ internal class BillingSession(activity: Activity) {
             autoReconnect = false,
             fetchCountry = true,
             onReady = { billing ->
-                querySingleBatchProducts(billing, currentId, listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID)) { products ->
+                querySingleBatchProducts(billing, currentId, listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID), "seq_stack") { outcome ->
+                    val products = outcome.products
                     val entries = products.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
                             buildOfferEntry(product, offer)
@@ -2428,6 +2547,7 @@ internal class BillingSession(activity: Activity) {
                                 steps = steps,
                                 entryByOfferKey = entryByOfferKey,
                                 activeRecords = effectiveRecords,
+                                incompleteDetail = if (outcome.isIncomplete) outcome.formatIncompleteBreakdown() else null,
                             )
                         }
                     }
@@ -2445,11 +2565,19 @@ internal class BillingSession(activity: Activity) {
         steps: List<TrialStackCandidate>,
         entryByOfferKey: Map<String, OfferEntry>,
         activeRecords: List<SubscriptionRecord>,
+        incompleteDetail: String? = null,
     ) {
         if (steps.isEmpty()) {
+            val emptyMessage = buildString {
+                append(text(activity, R.string.seq_stack_empty, trialStackAccountSummary(activity)))
+                if (!incompleteDetail.isNullOrBlank()) {
+                    append("\n\n")
+                    append(text(activity, R.string.error_scan_incomplete, incompleteDetail))
+                }
+            }
             AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.seq_stack_title))
-                .setMessage(text(activity, R.string.seq_stack_empty, trialStackAccountSummary(activity)))
+                .setMessage(emptyMessage)
                 .setPositiveButton(text(activity, R.string.action_stack_trials)) { _, _ ->
                     if (isCurrent(id)) startTrialStackFlow()
                 }
@@ -2629,7 +2757,8 @@ internal class BillingSession(activity: Activity) {
             autoReconnect = false,
             fetchCountry = true,
             onReady = { billing ->
-                querySingleBatchProducts(billing, currentId, querySkus) { products ->
+                querySingleBatchProducts(billing, currentId, querySkus, "ultra_bundle_scan") { outcome ->
+                    val products = outcome.products
                     val entries = products.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
                             buildOfferEntry(product, offer)
@@ -2638,9 +2767,8 @@ internal class BillingSession(activity: Activity) {
                     val bundle = TrialStackPolicy.selectUltraBundle(toTrialStackCandidates(entries), ultraProductId)
                     onUi(currentId) { currentActivity ->
                         if (bundle == null) {
-                            AlertDialog.Builder(currentActivity)
-                                .setTitle(text(currentActivity, R.string.ultra_bundle_title))
-                                .setMessage(
+                            val emptyMessage = buildString {
+                                append(
                                     text(
                                         currentActivity,
                                         R.string.ultra_bundle_empty,
@@ -2648,6 +2776,14 @@ internal class BillingSession(activity: Activity) {
                                         trialStackAccountSummary(currentActivity),
                                     ),
                                 )
+                                if (outcome.isIncomplete) {
+                                    append("\n\n")
+                                    append(text(currentActivity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()))
+                                }
+                            }
+                            AlertDialog.Builder(currentActivity)
+                                .setTitle(text(currentActivity, R.string.ultra_bundle_title))
+                                .setMessage(emptyMessage)
                                 .setPositiveButton(text(currentActivity, R.string.action_account)) { _, _ ->
                                     if (isCurrent(currentId)) {
                                         showAccountPicker(currentActivity, currentId, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
@@ -2658,7 +2794,17 @@ internal class BillingSession(activity: Activity) {
                                 .setNegativeButton(text(currentActivity, R.string.action_ok), null)
                                 .show()
                         } else {
-                            confirmUltraBundle(currentActivity, currentId, ultraProductId, bundle)
+                            val partialNote = if (outcome.scanState == OfferScanState.PARTIAL) {
+                                text(
+                                    currentActivity,
+                                    R.string.scan_partial_warning,
+                                    outcome.unfetchedProducts.size + outcome.failedBatchCount,
+                                    outcome.formatIncompleteBreakdown(),
+                                )
+                            } else {
+                                ""
+                            }
+                            confirmUltraBundle(currentActivity, currentId, ultraProductId, bundle, partialNote)
                         }
                     }
                 }
@@ -2674,6 +2820,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         ultraProductId: String,
         bundle: UltraBundleSelection,
+        partialNote: String = "",
     ) {
         val trialLines = if (bundle.trials.isEmpty()) {
             text(activity, R.string.ultra_bundle_no_trials)
@@ -2701,7 +2848,7 @@ internal class BillingSession(activity: Activity) {
             bundle.ultra.period,
             bundle.trials.size,
             trialLines,
-        ) + regionNote
+        ) + partialNote + regionNote
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.ultra_bundle_title))
             .setMessage(message)
@@ -2729,7 +2876,17 @@ internal class BillingSession(activity: Activity) {
             autoReconnect = false,
             fetchCountry = false,
             onReady = { billing ->
-                querySingleBatchProducts(billing, id, querySkus) { products ->
+                querySingleBatchProducts(billing, id, querySkus, "ultra_bundle_refresh") { outcome ->
+                    if (outcome.failedBatchCount > 0 || outcome.scanState == OfferScanState.UNAVAILABLE) {
+                        onUi(id) { currentActivity ->
+                            showErrorDialog(
+                                id,
+                                text(currentActivity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()),
+                            )
+                        }
+                        return@querySingleBatchProducts
+                    }
+                    val products = outcome.products
                     val freshMap = products.associateBy { it.productId }
                     val entries = products.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
@@ -2738,8 +2895,12 @@ internal class BillingSession(activity: Activity) {
                     }
                     val freshBundle = TrialStackPolicy.selectUltraBundle(toTrialStackCandidates(entries), ultraProductId)
                     onUi(id) { currentActivity ->
-                        if (freshBundle == null || freshBundle.ultra.firstPhaseAmountMicros != reviewed.ultra.firstPhaseAmountMicros) {
+                        if (freshBundle == null) {
                             showErrorDialog(id, text(currentActivity, R.string.error_offer_unavailable))
+                            return@onUi
+                        }
+                        if (!TrialStackPolicy.matchesReviewedUltraBundle(reviewed, freshBundle)) {
+                            showErrorDialog(id, text(currentActivity, R.string.ultra_bundle_changed))
                             return@onUi
                         }
                         launchUltraBundleCheckout(currentActivity, billing, id, freshMap, freshBundle)
@@ -2883,7 +3044,15 @@ internal class BillingSession(activity: Activity) {
             id = currentId,
             onReady = { billing ->
                 val proceedQuery = {
-                    querySingleBatchProducts(billing, currentId, PlanAPolicy.productsForStage(stage)) { products ->
+                    querySingleBatchProducts(billing, currentId, PlanAPolicy.productsForStage(stage), "planA:$stage") { outcome ->
+                        if (outcome.scanState == OfferScanState.UNAVAILABLE) {
+                            showErrorDialog(
+                                currentId,
+                                text(activity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()),
+                            )
+                            return@querySingleBatchProducts
+                        }
+                        val products = outcome.products
                         val productMap = products.associateBy { it.productId }
                         val snapshots = buildList {
                             for (product in products) {
@@ -2896,12 +3065,17 @@ internal class BillingSession(activity: Activity) {
                         val spec = try {
                             PlanAPolicy.buildCheckoutSpec(stage, snapshots, state)
                         } catch (err: PlanAException) {
-                            val msgRes = if (err.reason == PlanAException.Reason.MISSING_OFFER) {
-                                R.string.plan_a_error_offer
+                            val baseMsg = if (err.reason == PlanAException.Reason.MISSING_OFFER) {
+                                text(activity, R.string.plan_a_error_offer)
                             } else {
-                                R.string.plan_a_error_state
+                                text(activity, R.string.plan_a_error_state)
                             }
-                            showErrorDialog(currentId, text(activity, msgRes))
+                            val extra = if (err.reason == PlanAException.Reason.MISSING_OFFER && outcome.isIncomplete) {
+                                " (${outcome.formatIncompleteBreakdown()})"
+                            } else {
+                                ""
+                            }
+                            showErrorDialog(currentId, baseMsg + extra)
                             return@querySingleBatchProducts
                         }
                         onUi(currentId) { currentActivity ->
@@ -3164,6 +3338,7 @@ internal class BillingSession(activity: Activity) {
         awaitingCheckoutCallback = false
         pendingPlanASpec = null
         pendingTrialStack = null
+        lastTrialStackPartialNote = null
         dismissProgressDialog()
         dismissCheckoutStatusDialog()
         return requestId
@@ -3641,6 +3816,7 @@ internal class BillingSession(activity: Activity) {
         awaitingCheckoutCallback = false
         pendingPlanASpec = null
         pendingTrialStack = null
+        lastTrialStackPartialNote = null
         lastLaunchedSku = null
         lastLaunchedProducts = emptySet()
         lastBaselineTokens = emptySet()

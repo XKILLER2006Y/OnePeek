@@ -276,4 +276,73 @@ class TrialStackPolicyTest {
         assertNull(TrialStackPolicy.multiLineUnsupportedRegion("JP", listOf("JPY")))
         assertNull(TrialStackPolicy.multiLineUnsupportedRegion(null, emptyList()))
     }
+
+    @Test
+    fun classifiesOfferScanStatesForPartialEmptyAndUnavailableScans() {
+        assertEquals(OfferScanState.OBSERVED, TrialStackPolicy.classifyScanState(3, 0, false))
+        assertEquals(OfferScanState.PARTIAL, TrialStackPolicy.classifyScanState(3, 2, false))
+        assertEquals(OfferScanState.PARTIAL, TrialStackPolicy.classifyScanState(1, 0, true))
+        assertEquals(OfferScanState.EMPTY, TrialStackPolicy.classifyScanState(0, 0, false))
+        assertEquals(OfferScanState.UNAVAILABLE, TrialStackPolicy.classifyScanState(0, 4, false))
+        assertEquals(OfferScanState.UNAVAILABLE, TrialStackPolicy.classifyScanState(0, 0, true))
+    }
+
+    @Test
+    fun ultraBundleUsesFirstOfferPerProductPreservesTieOrderAndVerifiesDigest() {
+        val ultraPaid = TrialStackCandidate(
+            productId = TrialStackPolicy.ULTRA_30TB_PRODUCT_ID,
+            offerId = null,
+            basePlanId = "monthly",
+            offerToken = "tok_ultra_1",
+            period = "P1M",
+            firstPhaseAmountMicros = 249_990_000L,
+            months = 1.0,
+            recurringPeriod = "P1M",
+            isAutoRenewing = true,
+            phaseCount = 1,
+            firstPhaseFormattedPrice = "$249.99",
+            currencyCode = "USD",
+        )
+        // Paid first offer on g1.2tb.ai.6months_eft must NOT be skipped for a later $0 offer on the same SKU.
+        // Equal-duration 3-month trials must keep Google Play's returned order (g1.play.2tb.ai before g1.2tb.ai.3months_eft).
+        val reviewedInput = listOf(
+            candidate("g1.play.2tb.ai", "P3M", offerId = "eft-3mo", offerToken = "tok_play_3m"),
+            candidate("g1.2tb.ai.6months_eft", "P1M", offerId = null, offerToken = "tok_6m_paid", micros = 19_990_000L),
+            candidate("g1.2tb.ai.6months_eft", "P6M", offerId = "eft-6months", offerToken = "tok_6m_later_free", micros = 0L),
+            candidate("g1.2tb.ai.3months_eft", "P3M", offerId = "eft-3months", offerToken = "tok_3m"),
+            candidate("g1.2tb.ai.2months_eft", "P2M", offerId = "eft-2months", offerToken = "tok_2m"),
+            ultraPaid,
+        )
+        val reviewed = TrialStackPolicy.selectUltraBundle(reviewedInput, TrialStackPolicy.ULTRA_30TB_PRODUCT_ID)
+        assertTrue(reviewed != null)
+        assertEquals(
+            listOf(
+                "g1.2tb.ai.2months_eft",
+                "g1.play.2tb.ai",
+                "g1.2tb.ai.3months_eft",
+                TrialStackPolicy.ULTRA_30TB_PRODUCT_ID,
+            ),
+            reviewed!!.orderedItems.map { it.productId },
+        )
+
+        // Rotated offerTokens with identical offers must match the reviewed digest.
+        val rotatedInput = reviewedInput.map { it.copy(offerToken = "${it.offerToken}_rotated") }
+        val rotated = TrialStackPolicy.selectUltraBundle(rotatedInput, TrialStackPolicy.ULTRA_30TB_PRODUCT_ID)
+        assertTrue(TrialStackPolicy.matchesReviewedUltraBundle(reviewed, rotated))
+        assertEquals(TrialStackPolicy.ultraBundleDigest(reviewed), TrialStackPolicy.ultraBundleDigest(rotated!!))
+
+        // Changing any trial offer, currency, or Ultra price must fail digest verification.
+        val changedTrial = TrialStackPolicy.selectUltraBundle(
+            reviewedInput.filterNot { it.productId == "g1.2tb.ai.2months_eft" },
+            TrialStackPolicy.ULTRA_30TB_PRODUCT_ID,
+        )
+        assertFalse(TrialStackPolicy.matchesReviewedUltraBundle(reviewed, changedTrial))
+
+        val changedCurrency = TrialStackPolicy.selectUltraBundle(
+            reviewedInput.map { if (it.productId == TrialStackPolicy.ULTRA_30TB_PRODUCT_ID) it.copy(currencyCode = "EUR") else it },
+            TrialStackPolicy.ULTRA_30TB_PRODUCT_ID,
+        )
+        assertFalse(TrialStackPolicy.matchesReviewedUltraBundle(reviewed, changedCurrency))
+        assertFalse(TrialStackPolicy.matchesReviewedUltraBundle(reviewed, null))
+    }
 }

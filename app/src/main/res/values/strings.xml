@@ -89,6 +89,7 @@
     <string name="ultra_bundle_empty">No regular 1-phase paid monthly Ultra offer was returned for %1$s on %2$s.\n\nEnsure Play Store is signed into an eligible account and country.</string>
     <string name="ultra_bundle_confirm">PAID CHECKOUT WARNING (NOT FREE)\nAccount: %1$s\nUltra plan (last item): %2$s (%3$s / %4$s)\nEstimated due today: %3$s (confirm actual total in Google Play)\n\nPro $0 free trials bundled before Ultra (%5$d):\n%6$s\n\nOpening Play checkout does not charge you until you manually tap Subscribe. Google Play decides final eligibility, total due today, and renewal dates.</string>
     <string name="ultra_bundle_no_trials">(None - Ultra paid monthly only)</string>
+    <string name="ultra_bundle_changed">The reviewed Ultra bundle changed when Google Play re-queried offers (trials, price, currency, or period no longer matches). Re-scan the bundle before opening paid checkout.</string>
     <string name="plan_a_title">Multi-Line Ultra (Plan A)</string>
     <string name="plan_a_state_summary">Account: %1$s\nStage: %2$s\nActive lines: %3$s\n\nUses Play Billing 9.1.0 item-level SubscriptionProductReplacementParams (P1M regular lines: g1.30gb + g1.workspace_addon -&gt; g1.ai.pro).</string>
     <string name="plan_a_stage_initial">1. Initial: 30 GB + Workspace Add-on</string>
@@ -117,6 +118,7 @@
     <string name="action_stop">Stop</string>
     <string name="status_scan_stopped">Scan stopped early</string>
     <string name="status_partial_failure">%1$d batch(es) failed; showing %2$d offers</string>
+    <string name="scan_partial_warning">\n\nPartial scan note: Google Play could not fetch %1$d requested SKU(s) (%2$s). Showing only offers returned in this scan.</string>
     <string name="status_refreshing_offer">Refreshing offer before opening checkout...</string>
     <string name="status_reconnecting">Reconnecting to Google Play Billing...</string>
     <string name="status_querying_subs">Querying active subscriptions...</string>
@@ -129,6 +131,7 @@
     <string name="error_connect_failed">Billing connection failed (%1$d): %2$s</string>
     <string name="error_disconnected">Play Billing disconnected. Please try again.</string>
     <string name="error_query_failed">Offer query failed (%1$d): %2$s</string>
+    <string name="error_scan_incomplete">Scan incomplete: Google Play could not fetch all requested products (%1$s).\n\nSwitch accounts or check your Play Store network/country and try again.</string>
     <string name="error_query_timeout">Play Billing timed out before returning offers. Check your network and Play Store account.</string>
     <string name="error_query_exception">Offer query threw %1$s</string>
     <string name="error_offer_unavailable">Offer is no longer returned by Google Play on this account.</string>

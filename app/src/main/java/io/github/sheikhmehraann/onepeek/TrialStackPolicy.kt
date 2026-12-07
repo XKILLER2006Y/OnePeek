@@ -1,6 +1,14 @@
 package io.github.sheikhmehraann.onepeek
 
+import java.security.MessageDigest
 import kotlin.math.abs
+
+internal enum class OfferScanState {
+    OBSERVED,
+    PARTIAL,
+    EMPTY,
+    UNAVAILABLE,
+}
 
 internal enum class TrialTierFamily {
     AI_PRO,
@@ -488,16 +496,19 @@ internal object TrialStackPolicy {
     }
 
     /**
-     * Builds the hoangsvit/google-ai PR #147 one-shot Ultra bundle:
-     * shortest-first $0 safe Pro trials (excluding 15m/18m, first eligible offer per product),
-     * followed by the single 1-phase paid monthly Ultra offer LAST.
+     * Builds the hoangsvit/google-ai v1.4.1 one-shot Ultra bundle:
+     * considers only the first valid offer Google Play returns per safe Pro trial product
+     * (never skipping a paid first offer to grab a later gated $0 offer), keeps equal-duration
+     * trials in Play's returned order via stable sort, and places the single 1-phase paid
+     * monthly Ultra offer LAST.
      */
     fun selectUltraBundle(
         candidates: List<TrialStackCandidate>,
         ultraProductId: String = ULTRA_30TB_PRODUCT_ID,
     ): UltraBundleSelection? {
         var ultraOffer: TrialStackCandidate? = null
-        val trialPool = mutableListOf<TrialStackCandidate>()
+        val trials = mutableListOf<TrialStackCandidate>()
+        val seenTrials = HashSet<String>()
         val safeSet = safeProCandidateSkus.toSet()
 
         for (candidate in candidates) {
@@ -514,17 +525,67 @@ internal object TrialStackPolicy {
                 }
                 continue
             }
-            if (candidate.productId in safeSet) {
-                trialPool.add(candidate)
-            }
+            if (candidate.productId !in safeSet || !seenTrials.add(candidate.productId)) continue
+            if (candidate.firstPhaseAmountMicros != 0L) continue
+            if (!candidate.isAutoRenewing || candidate.hasInstallmentPlan) continue
+            val recurring = candidate.recurringPeriod.trim().uppercase()
+            if (recurring.isNotEmpty() && recurring != "P1M") continue
+            val months = if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
+            if (months <= 0.0) continue
+            val normalized = candidate.copy(
+                months = months,
+                recurringPeriod = recurring.ifEmpty { "P1M" },
+            )
+            if (isRiskyLongOffer(normalized)) continue
+            trials.add(normalized)
         }
         val resolvedUltra = ultraOffer ?: return null
-        val trialSelection = select(trialPool, includeRiskyLong = false)
         return UltraBundleSelection(
-            trials = trialSelection.included,
+            trials = trials.sortedBy { it.months },
             ultra = resolvedUltra,
         )
     }
+
+    fun classifyScanState(
+        fetchedProductCount: Int,
+        unfetchedCount: Int,
+        hadBatchError: Boolean,
+    ): OfferScanState {
+        val incomplete = unfetchedCount > 0 || hadBatchError
+        return when {
+            fetchedProductCount > 0 && incomplete -> OfferScanState.PARTIAL
+            fetchedProductCount > 0 -> OfferScanState.OBSERVED
+            incomplete -> OfferScanState.UNAVAILABLE
+            else -> OfferScanState.EMPTY
+        }
+    }
+
+    /**
+     * Deterministic SHA-256 digest of a reviewed Ultra bundle (excluding rotatable offerToken),
+     * matching hoangsvit/google-ai ultra_checkout.py approval_digest so paid checkout aborts if
+     * any trial line, price, currency, period, or ordering changed on fresh re-query.
+     */
+    fun ultraBundleDigest(bundle: UltraBundleSelection): String {
+        val canonical = bundle.orderedItems.joinToString("\n") { item ->
+            listOf(
+                item.productId.trim(),
+                item.offerId.orEmpty().trim(),
+                item.basePlanId.trim(),
+                item.period.trim().uppercase(),
+                item.firstPhaseAmountMicros.toString(),
+                item.currencyCode.trim().uppercase(),
+                item.phaseCount.toString(),
+                item.recurringPeriod.trim().uppercase(),
+            ).joinToString("|")
+        }
+        val bytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun matchesReviewedUltraBundle(
+        reviewed: UltraBundleSelection,
+        fresh: UltraBundleSelection?,
+    ): Boolean = fresh != null && ultraBundleDigest(reviewed) == ultraBundleDigest(fresh)
 
     fun multiLineUnsupportedRegion(
         countryCode: String?,
