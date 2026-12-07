@@ -78,7 +78,7 @@ class TrialStackPolicyTest {
         assertFalse("g1.2tb.ai.subs_variant" in selection.defaultSelectedProductIds)
         assertEquals(
             listOf("g1.2tb.ai.15months_eft", "g1.2tb.ai.1y3m"),
-            selection.excludedP15m.map { it.productId },
+            selection.excludedRiskyLong.map { it.productId },
         )
         assertTrue(selection.excludedIncompatible.any { it.contains("g1.annual.only") && it.contains("P1Y != P1M") })
         assertTrue(selection.excludedIncompatible.any { it.contains("g1.prepaid.sku") })
@@ -91,6 +91,7 @@ class TrialStackPolicyTest {
             candidate("g1.2tb.ai.2months_eft", "P2M"),
             candidate("g1.play.2tb.ai", "P3M"),
             candidate("g1.2tb.ai.6months_eft", "P6M"),
+            candidate("g1.2tb.ai.12months_eft", "P1Y"),
             candidate("g1.2tb.ai.18months_eft", "P18M"),
             candidate("g1.play.helium", "P1Y"),
             candidate("g1.helium.3months_eft", "P3M"),
@@ -111,10 +112,11 @@ class TrialStackPolicyTest {
         )
 
         val aiProItems = groups.first().selection.included
-        assertEquals(setOf("g1.2tb.ai.18months_eft"), TrialStackPolicy.longestOnly(aiProItems))
-        assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.18months_eft"), TrialStackPolicy.minimalPair(aiProItems))
+        assertEquals(listOf("g1.2tb.ai.18months_eft"), groups.first().selection.excludedRiskyLong.map { it.productId })
+        assertEquals(setOf("g1.2tb.ai.12months_eft"), TrialStackPolicy.longestOnly(aiProItems))
+        assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), TrialStackPolicy.minimalPair(aiProItems))
         assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai"), TrialStackPolicy.firstHalf(aiProItems))
-        assertEquals(setOf("g1.2tb.ai.6months_eft", "g1.2tb.ai.18months_eft"), TrialStackPolicy.secondHalf(aiProItems))
+        assertEquals(setOf("g1.2tb.ai.6months_eft", "g1.2tb.ai.12months_eft"), TrialStackPolicy.secondHalf(aiProItems))
         assertEquals(
             setOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai", "g1.2tb.ai.6months_eft"),
             TrialStackPolicy.withoutLongest(aiProItems),
@@ -133,36 +135,41 @@ class TrialStackPolicyTest {
     }
 
     @Test
-    fun supportsOptInP15mWithoutAutoSelectingOverCoreOffersAndDetectsP15mOnly() {
+    fun excludesBoth15mAnd18mByDefaultAndSupportsOptInWithoutAutoSelectingOverCore() {
         val mixed = listOf(
             candidate("g1.2tb.ai.2months_eft", "P2M"),
             candidate("g1.2tb.ai.12months_eft", "P1Y"),
             candidate("g1.2tb.ai.15months_eft", "P15M"),
+            candidate("g1.2tb.ai.18months_eft", "P18M"),
+            candidate("g1.2tb.ai.1y6m", "P1Y6M"),
         )
         val defaultSel = TrialStackPolicy.select(mixed)
-        assertEquals(listOf("g1.2tb.ai.15months_eft"), defaultSel.excludedP15m.map { it.productId })
-        assertFalse(defaultSel.included.any { it.productId == "g1.2tb.ai.15months_eft" })
-
-        val optInSel = TrialStackPolicy.select(mixed, includeP15m = true)
-        assertTrue(optInSel.excludedP15m.isEmpty())
         assertEquals(
-            listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft", "g1.2tb.ai.15months_eft"),
+            listOf("g1.2tb.ai.15months_eft", "g1.2tb.ai.18months_eft", "g1.2tb.ai.1y6m"),
+            defaultSel.excludedRiskyLong.map { it.productId },
+        )
+        assertFalse(defaultSel.included.any { it.productId == "g1.2tb.ai.15months_eft" || it.productId == "g1.2tb.ai.18months_eft" })
+        assertEquals(setOf("g1.2tb.ai.12months_eft"), TrialStackPolicy.longestOnly(defaultSel.included))
+
+        val optInSel = TrialStackPolicy.select(mixed, includeRiskyLong = true)
+        assertTrue(optInSel.excludedRiskyLong.isEmpty())
+        assertEquals(
+            listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft", "g1.2tb.ai.15months_eft", "g1.2tb.ai.18months_eft", "g1.2tb.ai.1y6m"),
             optInSel.included.map { it.productId },
         )
         assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), optInSel.defaultSelectedProductIds)
-        assertEquals(setOf("g1.2tb.ai.15months_eft"), TrialStackPolicy.longestOnly(optInSel.included))
 
         val p15mOnly = listOf(candidate("g1.2tb.ai.15months_eft", "P15M"))
         assertTrue(TrialStackPolicy.partitionByFamily(p15mOnly).isEmpty())
-        assertTrue(TrialStackPolicy.hasExcludedP15m(p15mOnly))
+        assertTrue(TrialStackPolicy.hasExcludedRiskyLong(p15mOnly))
 
-        val p15mOnlyOptIn = TrialStackPolicy.partitionByFamily(p15mOnly, includeP15m = true)
+        val p15mOnlyOptIn = TrialStackPolicy.partitionByFamily(p15mOnly, includeRiskyLong = true)
         assertEquals(1, p15mOnlyOptIn.size)
         assertEquals(setOf("g1.2tb.ai.15months_eft"), p15mOnlyOptIn.first().selection.defaultSelectedProductIds)
     }
 
     @Test
-    fun excludesWithdrawn18mFromDefaultCorePrefersGenericOverPartnerOffersAndRefreshesTokens() {
+    fun prefersGenericOverPartnerOffersAndRefreshesTokens() {
         val scanInput = listOf(
             candidate("g1.2tb.ai.2months_eft", "P2M", offerId = "eft-2months", offerToken = "old_2m"),
             candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-ss-2026", offerToken = "tok_ss2026"),
@@ -172,26 +179,26 @@ class TrialStackPolicyTest {
         )
         val sel = TrialStackPolicy.select(scanInput)
         assertEquals(setOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), sel.defaultSelectedProductIds)
-        assertFalse("g1.2tb.ai.18months_eft" in sel.defaultSelectedProductIds)
+        assertFalse("g1.2tb.ai.18months_eft" in sel.included.map { it.productId })
         assertEquals(
             "tok_generic_6m",
             sel.included.first { it.productId == "g1.2tb.ai.subs_variant" }.offerToken,
         )
 
         val picked = listOf(
+            sel.included.first { it.productId == "g1.2tb.ai.subs_variant" },
             sel.included.first { it.productId == "g1.2tb.ai.12months_eft" },
-            sel.included.first { it.productId == "g1.2tb.ai.18months_eft" },
         )
         val freshRequery = listOf(
             candidate("g1.2tb.ai.12months_eft", "P1Y", offerId = "eft-12months", offerToken = "fresh_12m"),
-            candidate("g1.2tb.ai.18months_eft", "P1M", offerId = null, offerToken = "paid_only_18m", micros = 19_990_000L),
+            candidate("g1.2tb.ai.subs_variant", "P1M", offerId = null, offerToken = "paid_only_subs", micros = 19_990_000L),
         )
-        val match = TrialStackPolicy.matchFreshCandidates(picked, freshRequery, includeP15m = false)
+        val match = TrialStackPolicy.matchFreshCandidates(picked, freshRequery, includeRiskyLong = false)
         assertEquals(listOf("g1.2tb.ai.12months_eft"), match.matched.map { it.productId })
         assertEquals("fresh_12m", match.matched.first().offerToken)
-        assertEquals(listOf("g1.2tb.ai.18months_eft"), match.missingProductIds)
+        assertEquals(listOf("g1.2tb.ai.subs_variant"), match.missingProductIds)
 
-        val next = TrialStackPolicy.nextShorterCandidate(sel.included, "g1.2tb.ai.18months_eft")
-        assertEquals("g1.2tb.ai.12months_eft", next?.productId)
+        val next = TrialStackPolicy.nextShorterCandidate(sel.included, "g1.2tb.ai.12months_eft")
+        assertEquals("g1.2tb.ai.subs_variant", next?.productId)
     }
 }

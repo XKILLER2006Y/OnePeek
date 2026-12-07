@@ -76,7 +76,7 @@ internal class BillingSession(activity: Activity) {
     private data class PendingTrialStack(
         val productMap: Map<String, ProductDetails>,
         val rawCandidates: List<TrialStackCandidate>,
-        val includeP15m: Boolean,
+        val includeRiskyLong: Boolean,
         val group: TrialStackGroup,
         val picked: List<TrialStackCandidate>,
         val onRescanAccount: () -> Unit,
@@ -848,7 +848,7 @@ internal class BillingSession(activity: Activity) {
                         id = id,
                         productMap = productMap,
                         rawCandidates = rawStackCandidates,
-                        includeP15m = false,
+                        includeRiskyLong = false,
                     ) {
                         scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
                     }
@@ -1576,7 +1576,7 @@ internal class BillingSession(activity: Activity) {
                             id = currentId,
                             productMap = productMap,
                             rawCandidates = rawCandidates,
-                            includeP15m = false,
+                            includeRiskyLong = false,
                         ) {
                             startTrialStackFlow()
                         }
@@ -1594,12 +1594,12 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         onRescanAccount: () -> Unit,
     ) {
-        val groups = TrialStackPolicy.partitionByFamily(rawCandidates, includeP15m = includeP15m)
+        val groups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = includeRiskyLong)
         if (groups.isEmpty()) {
-            val hasP15mOnly = !includeP15m && TrialStackPolicy.hasExcludedP15m(rawCandidates)
+            val hasRiskyOnly = !includeRiskyLong && TrialStackPolicy.hasExcludedRiskyLong(rawCandidates)
             val emptyDialog = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.menu_stack_trials))
                 .setMessage(text(activity, R.string.stack_dialog_empty, accountSummary(activity), billingCountryLabel()))
@@ -1609,10 +1609,10 @@ internal class BillingSession(activity: Activity) {
                     }
                 }
                 .setNegativeButton(text(activity, R.string.action_ok), null)
-            if (hasP15mOnly) {
+            if (hasRiskyOnly) {
                 emptyDialog.setNeutralButton(text(activity, R.string.action_include_p15m)) { _, _ ->
                     if (isCurrent(id)) {
-                        showTrialStackGroups(activity, id, productMap, rawCandidates, includeP15m = true, onRescanAccount = onRescanAccount)
+                        showTrialStackGroups(activity, id, productMap, rawCandidates, includeRiskyLong = true, onRescanAccount = onRescanAccount)
                     }
                 }
             } else {
@@ -1629,7 +1629,7 @@ internal class BillingSession(activity: Activity) {
                 id = id,
                 productMap = productMap,
                 rawCandidates = rawCandidates,
-                includeP15m = includeP15m,
+                includeRiskyLong = includeRiskyLong,
                 group = groups.first(),
                 selectedIds = groups.first().selection.defaultSelectedProductIds,
                 onRescanAccount = onRescanAccount,
@@ -1655,7 +1655,7 @@ internal class BillingSession(activity: Activity) {
                         id = id,
                         productMap = productMap,
                         rawCandidates = rawCandidates,
-                        includeP15m = includeP15m,
+                        includeRiskyLong = includeRiskyLong,
                         group = chosen,
                         selectedIds = chosen.selection.defaultSelectedProductIds,
                         onRescanAccount = onRescanAccount,
@@ -1676,7 +1676,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         selectedIds: Set<String>,
         onRescanAccount: () -> Unit,
@@ -1689,7 +1689,7 @@ internal class BillingSession(activity: Activity) {
         val labels = items.map { item ->
             val tag = when {
                 TrialStackPolicy.isP15m(item) -> " [P15M risk]"
-                item.productId.equals("g1.2tb.ai.18months_eft", ignoreCase = true) -> " [18m verify]"
+                TrialStackPolicy.isP18m(item) -> " [P18M risk]"
                 "student" in item.productId.lowercase() -> " [student]"
                 "subs_variant" in item.productId.lowercase() -> " [subs_variant]"
                 item.productId !in selection.defaultSelectedProductIds -> " [extra]"
@@ -1717,15 +1717,15 @@ internal class BillingSession(activity: Activity) {
                 val picked = items.filterIndexed { index, _ -> checked[index] }
                 if (picked.isEmpty()) {
                     toastShort(R.string.stack_none_selected)
-                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, emptySet(), onRescanAccount)
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, emptySet(), onRescanAccount)
                 } else {
-                    checkActiveAndConfirmTrialStack(activity, id, productMap, rawCandidates, includeP15m, group, picked, onRescanAccount)
+                    checkActiveAndConfirmTrialStack(activity, id, productMap, rawCandidates, includeRiskyLong, group, picked, onRescanAccount)
                 }
             }
             .setNeutralButton(text(activity, R.string.action_presets)) { _, _ ->
                 if (isCurrent(id)) {
                     val currentPicked = items.filterIndexed { index, _ -> checked[index] }.ifEmpty { items }
-                    showTrialStackPresets(activity, id, productMap, rawCandidates, includeP15m, group, currentPicked, onRescanAccount)
+                    showTrialStackPresets(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -1737,15 +1737,15 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         currentPicked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
     ) {
         val allItems = group.selection.included
-        val p15mToggleLabel = text(
+        val riskyToggleLabel = text(
             activity,
-            if (includeP15m) R.string.preset_exclude_p15m else R.string.preset_include_p15m,
+            if (includeRiskyLong) R.string.preset_exclude_p15m else R.string.preset_include_p15m,
         )
         val entries = arrayOf(
             text(activity, R.string.preset_recommended),
@@ -1755,7 +1755,8 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.preset_first_half),
             text(activity, R.string.preset_second_half),
             text(activity, R.string.preset_select_all),
-            p15mToggleLabel,
+            riskyToggleLabel,
+            text(activity, R.string.preset_play_default_account),
             text(activity, R.string.preset_switch_account),
         )
         AlertDialog.Builder(activity)
@@ -1763,37 +1764,49 @@ internal class BillingSession(activity: Activity) {
             .setItems(entries) { _, index ->
                 if (!isCurrent(id)) return@setItems
                 when (index) {
-                    0 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, group.selection.defaultSelectedProductIds, onRescanAccount)
-                    1 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.longestOnly(allItems), onRescanAccount)
-                    2 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.minimalPair(currentPicked), onRescanAccount)
-                    3 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.withoutLongest(currentPicked), onRescanAccount)
-                    4 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.firstHalf(currentPicked), onRescanAccount)
-                    5 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
-                    6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, allItems.map { it.productId }.toSet(), onRescanAccount)
-                    7 -> toggleTrialStackP15m(activity, id, productMap, rawCandidates, includeP15m, group, currentPicked, onRescanAccount)
-                    8 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    0 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, group.selection.defaultSelectedProductIds, onRescanAccount)
+                    1 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.longestOnly(allItems), onRescanAccount)
+                    2 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.minimalPair(currentPicked), onRescanAccount)
+                    3 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.withoutLongest(currentPicked), onRescanAccount)
+                    4 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.firstHalf(currentPicked), onRescanAccount)
+                    5 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, TrialStackPolicy.secondHalf(currentPicked), onRescanAccount)
+                    6 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, allItems.map { it.productId }.toSet(), onRescanAccount)
+                    7 -> toggleTrialStackRiskyLong(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
+                    8 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
+                    9 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
                 if (isCurrent(id)) {
-                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, currentPicked.map { it.productId }.toSet(), onRescanAccount)
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked.map { it.productId }.toSet(), onRescanAccount)
                 }
             }
             .show()
     }
 
-    private fun toggleTrialStackP15m(
+    private fun switchToPlayDefaultAndRescan(activity: Activity, onRescanAccount: () -> Unit) {
+        AccountHint.select(activity, AccountHint.MODE_PLAY_DEFAULT)
+        client?.endConnection()
+        client = null
+        suspendedTokens = emptySet()
+        cachedCountryCode = null
+        lastNoOfferSkus = emptyList()
+        toastShort(R.string.status_account_saved, accountSummary(activity))
+        onRescanAccount()
+    }
+
+    private fun toggleTrialStackRiskyLong(
         activity: Activity,
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         currentPicked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
     ) {
-        val nextInclude = !includeP15m
-        val updatedGroups = TrialStackPolicy.partitionByFamily(rawCandidates, includeP15m = nextInclude)
+        val nextInclude = !includeRiskyLong
+        val updatedGroups = TrialStackPolicy.partitionByFamily(rawCandidates, includeRiskyLong = nextInclude)
         val updatedGroup = updatedGroups.firstOrNull { it.family == group.family }
         if (updatedGroup == null) {
             showTrialStackGroups(activity, id, productMap, rawCandidates, nextInclude, onRescanAccount)
@@ -1803,7 +1816,7 @@ internal class BillingSession(activity: Activity) {
         val updatedIds = currentPicked.map { it.productId }.filter { it in validIds }.toMutableSet()
         if (nextInclude) {
             updatedGroup.selection.included
-                .filter(TrialStackPolicy::isP15m)
+                .filter(TrialStackPolicy::isRiskyLongOffer)
                 .forEach { updatedIds.add(it.productId) }
         }
         if (updatedIds.isEmpty()) {
@@ -1817,7 +1830,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         picked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
@@ -1841,12 +1854,12 @@ internal class BillingSession(activity: Activity) {
                             }
                             .setNegativeButton(text(currentActivity, R.string.action_new_anyway)) { _, _ ->
                                 if (isCurrent(id)) {
-                                    showTrialStackConfirmDialog(currentActivity, id, productMap, rawCandidates, includeP15m, group, picked, onRescanAccount)
+                                    showTrialStackConfirmDialog(currentActivity, id, productMap, rawCandidates, includeRiskyLong, group, picked, onRescanAccount)
                                 }
                             }
                             .show()
                     } else {
-                        showTrialStackConfirmDialog(currentActivity, id, productMap, rawCandidates, includeP15m, group, picked, onRescanAccount)
+                        showTrialStackConfirmDialog(currentActivity, id, productMap, rawCandidates, includeRiskyLong, group, picked, onRescanAccount)
                     }
                 }
             }
@@ -1858,7 +1871,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         picked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
@@ -1869,11 +1882,11 @@ internal class BillingSession(activity: Activity) {
             "${index + 1}. ${item.productId} ($offerLabel, ${item.period} -> ${item.recurringPeriod})"
         }.joinToString("\n")
         val notes = buildString {
-            if (picked.any(TrialStackPolicy::isP15m)) {
+            if (picked.any(TrialStackPolicy::isRiskyLongOffer)) {
                 append(text(activity, R.string.stack_p15m_included_warning))
             }
-            if (selection.excludedP15m.isNotEmpty()) {
-                append(text(activity, R.string.stack_p15m_excluded, selection.excludedP15m.joinToString(", ") { it.productId }))
+            if (selection.excludedRiskyLong.isNotEmpty()) {
+                append(text(activity, R.string.stack_p15m_excluded, selection.excludedRiskyLong.joinToString(", ") { it.productId }))
             }
             if (selection.excludedIncompatible.isNotEmpty()) {
                 append(text(activity, R.string.stack_incompatible_excluded, selection.excludedIncompatible.joinToString(", ")))
@@ -1906,7 +1919,7 @@ internal class BillingSession(activity: Activity) {
                         id = id,
                         productMap = productMap,
                         rawCandidates = rawCandidates,
-                        includeP15m = includeP15m,
+                        includeRiskyLong = includeRiskyLong,
                         group = group,
                         picked = picked,
                         onRescanAccount = onRescanAccount,
@@ -1915,7 +1928,7 @@ internal class BillingSession(activity: Activity) {
             }
             .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
                 if (isCurrent(id)) {
-                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeP15m, group, picked.map { it.productId }.toSet(), onRescanAccount)
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, picked.map { it.productId }.toSet(), onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -1927,7 +1940,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         picked: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
@@ -1946,7 +1959,7 @@ internal class BillingSession(activity: Activity) {
                 val match = TrialStackPolicy.matchFreshCandidates(
                     picked = picked,
                     freshCandidates = toTrialStackCandidates(freshEntries),
-                    includeP15m = includeP15m,
+                    includeRiskyLong = includeRiskyLong,
                 )
                 onUi(id) { currentActivity ->
                     if (match.missingProductIds.isNotEmpty()) {
@@ -1956,7 +1969,7 @@ internal class BillingSession(activity: Activity) {
                             id = id,
                             productMap = productMap + freshMap,
                             rawCandidates = rawCandidates,
-                            includeP15m = includeP15m,
+                            includeRiskyLong = includeRiskyLong,
                             group = group,
                             match = match,
                             onRescanAccount = onRescanAccount,
@@ -1968,7 +1981,7 @@ internal class BillingSession(activity: Activity) {
                             id = id,
                             productMap = freshMap,
                             rawCandidates = rawCandidates,
-                            includeP15m = includeP15m,
+                            includeRiskyLong = includeRiskyLong,
                             group = group,
                             items = match.matched,
                             onRescanAccount = onRescanAccount,
@@ -1985,7 +1998,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         match: FreshTrialStackMatch,
         onRescanAccount: () -> Unit,
@@ -2016,7 +2029,7 @@ internal class BillingSession(activity: Activity) {
                             id = id,
                             productMap = productMap,
                             rawCandidates = rawCandidates,
-                            includeP15m = includeP15m,
+                            includeRiskyLong = includeRiskyLong,
                             group = group,
                             items = match.matched,
                             onRescanAccount = onRescanAccount,
@@ -2030,7 +2043,7 @@ internal class BillingSession(activity: Activity) {
                             id = id,
                             productMap = productMap,
                             rawCandidates = rawCandidates,
-                            includeP15m = includeP15m,
+                            includeRiskyLong = includeRiskyLong,
                             group = group,
                             selectedIds = match.matched.map { it.productId }.toSet(),
                             onRescanAccount = onRescanAccount,
@@ -2048,7 +2061,7 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         productMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
         group: TrialStackGroup,
         items: List<TrialStackCandidate>,
         onRescanAccount: () -> Unit,
@@ -2077,7 +2090,7 @@ internal class BillingSession(activity: Activity) {
             pendingTrialStack = PendingTrialStack(
                 productMap = productMap,
                 rawCandidates = rawCandidates,
-                includeP15m = includeP15m,
+                includeRiskyLong = includeRiskyLong,
                 group = group,
                 picked = items,
                 onRescanAccount = onRescanAccount,
@@ -2148,7 +2161,7 @@ internal class BillingSession(activity: Activity) {
                                 id = id,
                                 productMap = failedStack.productMap,
                                 rawCandidates = failedStack.rawCandidates,
-                                includeP15m = failedStack.includeP15m,
+                                includeRiskyLong = failedStack.includeRiskyLong,
                                 group = failedStack.group,
                                 picked = listOf(singleLongest),
                                 onRescanAccount = failedStack.onRescanAccount,
@@ -2162,7 +2175,7 @@ internal class BillingSession(activity: Activity) {
                                 id = id,
                                 productMap = failedStack.productMap,
                                 rawCandidates = failedStack.rawCandidates,
-                                includeP15m = failedStack.includeP15m,
+                                includeRiskyLong = failedStack.includeRiskyLong,
                                 group = failedStack.group,
                                 currentPicked = failedStack.picked,
                                 onRescanAccount = failedStack.onRescanAccount,
@@ -2180,7 +2193,7 @@ internal class BillingSession(activity: Activity) {
                                 id = id,
                                 productMap = failedStack.productMap,
                                 rawCandidates = failedStack.rawCandidates,
-                                includeP15m = failedStack.includeP15m,
+                                includeRiskyLong = failedStack.includeRiskyLong,
                                 group = failedStack.group,
                                 picked = listOf(nextCandidate),
                                 onRescanAccount = failedStack.onRescanAccount,
@@ -2190,10 +2203,7 @@ internal class BillingSession(activity: Activity) {
                 } else if (!AccountHint.isPlayDefaultMode && AccountHint.lastInjectedAccount != null) {
                     builder.setPositiveButton(text(activity, R.string.action_retry_play_default)) { _, _ ->
                         if (isCurrent(id)) {
-                            AccountHint.select(activity, AccountHint.MODE_PLAY_DEFAULT)
-                            client?.endConnection()
-                            client = null
-                            failedStack.onRescanAccount()
+                            switchToPlayDefaultAndRescan(activity, failedStack.onRescanAccount)
                         }
                     }
                 } else {

@@ -31,7 +31,7 @@ internal data class TrialStackSelection(
     val targetRecurringPeriod: String,
     val included: List<TrialStackCandidate>,
     val defaultSelectedProductIds: Set<String>,
-    val excludedP15m: List<TrialStackCandidate>,
+    val excludedRiskyLong: List<TrialStackCandidate>,
     val excludedIncompatible: List<String>,
 )
 
@@ -52,6 +52,9 @@ internal data class FreshTrialStackMatch(
 internal object TrialStackPolicy {
     const val EXCLUDED_MONTHS = 15.0
     const val P15M_PRODUCT_ID = "g1.2tb.ai.15months_eft"
+    const val P18M_PRODUCT_ID = "g1.2tb.ai.18months_eft"
+    private val excludedRiskMonths = listOf(15.0, 18.0)
+    private val excludedRiskProductIds = setOf(P15M_PRODUCT_ID, P18M_PRODUCT_ID)
     private val isoPeriodRegex = Regex("^P(?:(\\d+)Y)?(?:(\\d+)M)?(?:(\\d+)W)?(?:(\\d+)D)?$")
     private val oemOrRestrictedOfferHints = listOf(
         "pixel",
@@ -204,20 +207,32 @@ internal object TrialStackPolicy {
 
     fun isP15m(candidate: TrialStackCandidate): Boolean {
         val months = if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
-        return abs(months - EXCLUDED_MONTHS) < 0.01 ||
+        return abs(months - 15.0) < 0.01 ||
             candidate.productId.equals(P15M_PRODUCT_ID, ignoreCase = true)
     }
 
-    fun hasExcludedP15m(candidates: List<TrialStackCandidate>): Boolean = candidates.any {
+    fun isP18m(candidate: TrialStackCandidate): Boolean {
+        val months = if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
+        return abs(months - 18.0) < 0.01 ||
+            candidate.productId.equals(P18M_PRODUCT_ID, ignoreCase = true)
+    }
+
+    fun isRiskyLongOffer(candidate: TrialStackCandidate): Boolean {
+        val months = if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
+        return candidate.productId.lowercase() in excludedRiskProductIds ||
+            excludedRiskMonths.any { abs(months - it) < 0.01 }
+    }
+
+    fun hasExcludedRiskyLong(candidates: List<TrialStackCandidate>): Boolean = candidates.any {
         it.productId.isNotBlank() &&
             it.offerToken.isNotBlank() &&
             it.firstPhaseAmountMicros == 0L &&
-            isP15m(it)
+            isRiskyLongOffer(it)
     }
 
     fun partitionByFamily(
         candidates: List<TrialStackCandidate>,
-        includeP15m: Boolean = false,
+        includeRiskyLong: Boolean = false,
     ): List<TrialStackGroup> {
         val grouped = candidates.groupBy { tierFamilyOf(it.productId) }
         val order = listOf(
@@ -233,7 +248,7 @@ internal object TrialStackPolicy {
         return order.mapNotNull { family ->
             val items = grouped[family].orEmpty()
             if (items.isEmpty()) return@mapNotNull null
-            val selection = select(items, includeP15m = includeP15m)
+            val selection = select(items, includeRiskyLong = includeRiskyLong)
             if (selection.included.isEmpty()) null else TrialStackGroup(family, selection)
         }
     }
@@ -274,9 +289,9 @@ internal object TrialStackPolicy {
     fun matchFreshCandidates(
         picked: List<TrialStackCandidate>,
         freshCandidates: List<TrialStackCandidate>,
-        includeP15m: Boolean,
+        includeRiskyLong: Boolean,
     ): FreshTrialStackMatch {
-        val freshSelection = select(freshCandidates, includeP15m = includeP15m)
+        val freshSelection = select(freshCandidates, includeRiskyLong = includeRiskyLong)
         val freshByProduct = freshSelection.included.associateBy { it.productId }
         val freshZeroByExactKey = freshCandidates
             .filter {
@@ -285,7 +300,7 @@ internal object TrialStackPolicy {
                     it.firstPhaseAmountMicros == 0L &&
                     it.isAutoRenewing &&
                     !it.hasInstallmentPlan &&
-                    (includeP15m || !isP15m(it))
+                    (includeRiskyLong || !isRiskyLongOffer(it))
             }
             .associateBy { "${it.productId}|${it.basePlanId}|${it.offerId.orEmpty()}" }
 
@@ -313,9 +328,9 @@ internal object TrialStackPolicy {
 
     fun select(
         candidates: List<TrialStackCandidate>,
-        includeP15m: Boolean = false,
+        includeRiskyLong: Boolean = false,
     ): TrialStackSelection {
-        val excludedP15m = mutableListOf<TrialStackCandidate>()
+        val excludedRiskyLong = mutableListOf<TrialStackCandidate>()
         val excludedReasons = LinkedHashMap<String, String>()
         val compatible = mutableListOf<TrialStackCandidate>()
 
@@ -329,9 +344,9 @@ internal object TrialStackPolicy {
                 months = months,
                 recurringPeriod = candidate.recurringPeriod.trim().uppercase(),
             )
-            if (!includeP15m && isP15m(normalized)) {
-                if (excludedP15m.none { it.productId == normalized.productId }) {
-                    excludedP15m.add(normalized)
+            if (!includeRiskyLong && isRiskyLongOffer(normalized)) {
+                if (excludedRiskyLong.none { it.productId == normalized.productId }) {
+                    excludedRiskyLong.add(normalized)
                 }
                 continue
             }
@@ -355,7 +370,7 @@ internal object TrialStackPolicy {
                 targetRecurringPeriod = "",
                 included = emptyList(),
                 defaultSelectedProductIds = emptySet(),
-                excludedP15m = excludedP15m.sortedBy { it.productId },
+                excludedRiskyLong = excludedRiskyLong.sortedBy { it.productId },
                 excludedIncompatible = excludedReasons.values.sorted(),
             )
         }
@@ -400,7 +415,7 @@ internal object TrialStackPolicy {
         val defaultSelected = if (coreMatches.isNotEmpty()) {
             coreMatches.map { it.productId }.toSet()
         } else {
-            val safe = sorted.filterNot { isHighConflictSku(it.productId) || isP15m(it) }
+            val safe = sorted.filterNot { isHighConflictSku(it.productId) || isRiskyLongOffer(it) }
             (safe.ifEmpty { sorted }).map { it.productId }.toSet()
         }
 
@@ -408,7 +423,7 @@ internal object TrialStackPolicy {
             targetRecurringPeriod = targetPeriod,
             included = sorted,
             defaultSelectedProductIds = defaultSelected,
-            excludedP15m = excludedP15m.sortedBy { it.productId },
+            excludedRiskyLong = excludedRiskyLong.sortedBy { it.productId },
             excludedIncompatible = excludedReasons.values.sorted(),
         )
     }
