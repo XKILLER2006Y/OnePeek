@@ -113,4 +113,16 @@ class AccountHintTest {
         )
         assertNull(AccountHint.extractKnownAccount("Account and settings.", known))
     }
+
+    @Test
+    fun usesSingleAccountFallbackOnlyWhenExactlyOneGoogleAccountExists() {
+        assertNull(AccountHint.singleAccountFallback(emptyList()))
+        assertNull(AccountHint.singleAccountFallback(listOf("", "not-an-email")))
+        assertEquals("only@gmail.com", AccountHint.singleAccountFallback(listOf(" only@gmail.com ")))
+        assertEquals(
+            "Only@gmail.com",
+            AccountHint.singleAccountFallback(listOf("Only@gmail.com", "only@gmail.com")),
+        )
+        assertNull(AccountHint.singleAccountFallback(listOf("first@gmail.com", "second@gmail.com")))
+    }
 }

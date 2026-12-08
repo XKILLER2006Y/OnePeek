@@ -199,6 +199,8 @@ internal object ModuleResources {
         R.string.seq_stack_token_applied to "Using pasted purchase token for Upgrade mode=5.",
         R.string.ultra_bundle_title to "Ultra One-Shot Bundle (Paid)",
         R.string.ultra_bundle_pick_title to "Choose Paid Ultra Plan (Added Last)",
+        R.string.ultra_bundle_trials_title to "Bundle Pro $0 Trials + %1\$s (%2\$s)",
+        R.string.action_ultra_only to "Ultra Only",
         R.string.ultra_bundle_empty to "No regular 1-phase paid monthly Ultra offer was returned for %1\$s on %2\$s.\n\nEnsure Play Store is signed into an eligible account and country.",
         R.string.ultra_bundle_confirm to "PAID CHECKOUT WARNING (NOT FREE)\nAccount: %1\$s\nUltra plan (last item): %2\$s (%3\$s / %4\$s)\nEstimated due today: %3\$s (confirm actual total in Google Play)\n\nPro $0 free trials bundled before Ultra (%5\$d):\n%6\$s\n\nOpening Play checkout does not charge you until you manually tap Subscribe. Google Play decides final eligibility, total due today, and renewal dates.",
         R.string.ultra_bundle_no_trials to "(None - Ultra paid monthly only)",

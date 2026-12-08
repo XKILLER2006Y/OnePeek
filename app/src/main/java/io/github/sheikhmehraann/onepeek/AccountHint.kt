@@ -133,12 +133,21 @@ internal object AccountHint {
         val discView = findAccountDiscView(activity)
         val matched = discView?.let { view ->
             extractFromDiscHierarchy(view, known)
-        } ?: return false
+        } ?: singleAccountFallback(known) ?: return false
         if (recordObserved(matched)) {
             Log.i(TAG, "Detected Google One UI account: ${mask(matched)}")
             return true
         }
         return false
+    }
+
+    internal fun singleAccountFallback(knownAccounts: Collection<String>): String? {
+        val uniqueByLower = LinkedHashMap<String, String>()
+        for (account in knownAccounts) {
+            val cleaned = sanitizeAccount(account) ?: continue
+            uniqueByLower.putIfAbsent(cleaned.lowercase(), cleaned)
+        }
+        return if (uniqueByLower.size == 1) uniqueByLower.values.first() else null
     }
 
     internal fun extractKnownAccount(text: CharSequence?, knownAccounts: Collection<String>): String? {

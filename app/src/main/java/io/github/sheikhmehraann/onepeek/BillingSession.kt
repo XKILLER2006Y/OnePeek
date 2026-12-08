@@ -2804,7 +2804,11 @@ internal class BillingSession(activity: Activity) {
                             } else {
                                 ""
                             }
-                            confirmUltraBundle(currentActivity, currentId, ultraProductId, bundle, partialNote)
+                            if (bundle.trials.isNotEmpty()) {
+                                showUltraBundleTrialPicker(currentActivity, currentId, ultraProductId, bundle, partialNote)
+                            } else {
+                                confirmUltraBundle(currentActivity, currentId, ultraProductId, bundle, partialNote)
+                            }
                         }
                     }
                 }
@@ -2813,6 +2817,38 @@ internal class BillingSession(activity: Activity) {
                 showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
             },
         )
+    }
+
+    private fun showUltraBundleTrialPicker(
+        activity: Activity,
+        id: Int,
+        ultraProductId: String,
+        bundle: UltraBundleSelection,
+        partialNote: String = "",
+    ) {
+        val trials = bundle.trials
+        val checked = BooleanArray(trials.size) { true }
+        val labels = trials.map { item ->
+            val offerHint = item.offerId?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            "${item.productId}$offerHint | ${item.period} [Pro $0]"
+        }.toTypedArray()
+        val priceText = bundle.ultra.firstPhaseFormattedPrice.ifBlank { "${bundle.ultra.firstPhaseAmountMicros} micros" }
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.ultra_bundle_trials_title, bundle.ultra.productId, priceText))
+            .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
+                checked[index] = isChecked
+            }
+            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+                if (!isCurrent(id)) return@setPositiveButton
+                val pickedTrials = trials.filterIndexed { index, _ -> checked[index] }
+                confirmUltraBundle(activity, id, ultraProductId, bundle.copy(trials = pickedTrials), partialNote)
+            }
+            .setNeutralButton(text(activity, R.string.action_ultra_only)) { _, _ ->
+                if (!isCurrent(id)) return@setNeutralButton
+                confirmUltraBundle(activity, id, ultraProductId, bundle.copy(trials = emptyList()), partialNote)
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
     }
 
     private fun confirmUltraBundle(
